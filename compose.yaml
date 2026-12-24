@@ -1,0 +1,39 @@
+services:
+  app:
+    build: { context: ., target: app }
+    ports: ["127.0.0.1:${LIUBOVI_PORT:-8300}:8000"]
+    env_file: [{ path: .env, required: false }]
+    # Ollama runs outside Docker, on the host.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["data:/data"]
+    restart: unless-stopped
+    # `docker compose watch` copies changes in and restarts the server.
+    develop:
+      watch:
+        - { action: sync, path: ./src/liubovi/web, target: /app/src/liubovi/web }
+        - { action: sync+restart, path: ./src, target: /app/src, ignore: [liubovi/web/] }
+        - { action: rebuild, path: ./uv.lock }
+
+  # Local speech recognition (Whisper). On with COMPOSE_PROFILES=audio.
+  speech:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    profiles: [audio]
+    volumes: ["speech-models:/home/ubuntu/.cache/huggingface/hub"]
+    restart: unless-stopped
+
+  # Asks the server above to download the model, once. The first time takes a few minutes.
+  speech-model:
+    image: curlimages/curl:8.16.0
+    profiles: [audio]
+    depends_on: [speech]
+    command: >-
+      -sS --fail --retry 60 --retry-delay 2 --retry-all-errors
+      -X POST http://speech:8000/v1/models/${STT_MODEL:-Systran/faster-whisper-small}
+
+  tests:
+    build: { context: ., target: test }
+    profiles: [tests]
+
+volumes:
+  data:
+  speech-models:

@@ -1,0 +1,24 @@
+/* The visual identity. Fonts: Google Fonts, SIL OFL licence (see ../fonts). */
+:root {
+  --chalk: #F7F6FC;     /* background */
+  --lilac: #C9B5FF;     /* the brand, the learner's messages */
+  --ink: #1B1F5E;       /* text, symbol, buttons */
+  --sky: #BFE0FF;       /* the dictionary, the word clicked on */
+  --pen: #C9300F;       /* corrections and nothing else: no buttons, no system errors */
+  --surface: #FFFFFF;   /* agents' messages, fields */
+  --line: #DDD9EE;      /* dividers */
+  --control: #7C7AA6;   /* borders of fields */
+
+  /* Not in the original identity: secondary text and lines over the brand colours. */
+  --ink-soft: #4E5284;
+  --ink-line: #454A8F;
+  --ink-text: #D5D3EE;
+  --sky-line: #8DB9E3;
+
+  --font-ui: Geologica, system-ui, sans-serif;
+  --font-entry: "Gentium Book Plus", Georgia, serif;
+
+  /* The straight corner of a bubble points at whoever speaks. */
+  --bubble: 22px 22px 4px 22px;         /* the learner, buttons */
+  --bubble-agent: 22px 22px 22px 4px;   /* agents, avatars */
+}

@@ -1,0 +1,35 @@
+[project]
+name = "liubovi"
+version = "0.1.0"
+description = "Learn languages by chatting with a community of agents, with a dictionary at hand"
+requires-python = ">=3.12"
+dependencies = [
+    "aiosqlite>=0.22",
+    "anthropic>=2.25",
+    "fastapi>=0.168",
+    "httpx2>=2",
+    "openai>=3.76",
+    "pydantic-settings>=2.16",
+    "python-multipart>=0.0.20",
+    "uvicorn>=0.38",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.14"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC"]
+ignore = ["E501"]  # The formatter handles code; prompts and texts may run long.
