@@ -49,4 +49,4 @@ class Entry:
 
 
 def normalize_query(word: str) -> str:
-    return " ".join(word.split()).casefold()
+    return " ".join(word.split()).casefold().replace("’", "'")

@@ -38,6 +38,8 @@ def picks(at_least_one: bool) -> Json:
     return _object(picks=items | ({"minItems": 1} if at_least_one else {}))
 
 
+RATINGS = _object(ratings=_list(_object(number={"type": "integer"}, interest={"type": "integer"})))
+
 EXERCISE = _object(title=_TEXT, instructions=_TEXT, content=_TEXT)
 
 _MISTAKES = _list(_object(excerpt=_TEXT, correction=_TEXT, explanation=_TEXT))
@@ -101,6 +103,10 @@ def parse_correction(data: Json) -> Correction:
 
 def parse_picks(data: Json) -> list[tuple[int, str]]:
     return _parse(lambda: [(int(p["number"]), _text(p, "reason")) for p in data["picks"]])
+
+
+def parse_ratings(data: Json) -> list[tuple[int, int]]:
+    return _parse(lambda: [(int(r["number"]), int(r["interest"])) for r in data["ratings"]])
 
 
 def parse_review(data: Json) -> tuple[str, list[Mistake]]:

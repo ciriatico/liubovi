@@ -24,6 +24,11 @@ def picks(*numbers):
     return {"picks": [{"number": n, "reason": f"because {n}"} for n in numbers]}
 
 
+def when_choosing(model):
+    """The last time the editor was asked to choose. It is asked to rate them after that."""
+    return next(p for p in reversed(model.prompts) if "- picks:" in p.system)
+
+
 def titles(headlines):
     return [h.title for h in headlines]
 
@@ -31,7 +36,7 @@ def titles(headlines):
 async def test_the_editor_reads_the_headlines_of_every_source(service, model):
     model.json = picks(2, 99, 1, 2)
     page = await service.refresh(RU)
-    prompt = model.prompts[-1]
+    prompt = when_choosing(model)
     assert "chess" in prompt.system and "football" in prompt.system
     # Newest first, in turns, so that no source takes every place.
     assert prompt.turns[0].text.splitlines()[:2] == ["1. a3 (A)", "2. b1 (B)"]
@@ -78,7 +83,7 @@ async def test_what_was_read_is_remembered_without_the_news(service, model, news
     await service.open(headline.id)
     page = await service.refresh(RU)
     # Still there, as read, but the editor does not choose it again.
-    assert "a3 " not in model.prompts[-1].turns[0].text
+    assert "a3 " not in when_choosing(model).turns[0].text
     assert [h.title for h in page.others if h.read_at] == ["a3"]
     everything = news.titles
     news.titles = {B.url: ["b1"]}
@@ -244,3 +249,38 @@ async def test_addresses_of_the_local_network_are_refused(host):
     site = WebNews(httpx2.AsyncClient(transport=transport, event_hooks=hooks))
     with pytest.raises(InvalidInput):
         await site.find_source(f"http://{host}/rss")
+
+
+async def test_headlines_are_rated_by_interest(service, model):
+    model.json = picks(1) | {
+        "ratings": [
+            {"number": 1, "interest": 9},
+            {"number": 2, "interest": -3},
+            {"number": 3, "interest": 70},
+            {"number": 99, "interest": 5},
+        ]
+    }
+    page = await service.refresh(RU)
+    asked = model.prompts[-1]
+    assert "chess" in asked.system and "football" in asked.system
+    # Only what is on the screen is rated. Numbers off the scale or off the list do no harm.
+    assert len(asked.turns[0].text.splitlines()) == 4
+    in_order = [line.split()[1] for line in asked.turns[0].text.splitlines()]
+    interest = {h.title: h.interest for h in page.picks + page.others}
+    assert [interest[title] for title in in_order] == [9, 0, 10, None]
+    assert await service.page(RU) == page
+
+
+async def test_without_ratings_the_news_is_still_there(service, model):
+    model.json = picks(1)
+    page = await service.refresh(RU)
+    assert page.picks and not page.editor_problem
+    assert {h.interest for h in page.picks + page.others} == {None}
+
+
+async def test_nothing_to_rate_by(service, russian, model):
+    await russian.news.save_editor(Editor(sources={RU: [B, A]}))
+    model.json = picks(1)
+    before = len(model.prompts)
+    await service.refresh(RU)
+    assert len(model.prompts) == before + 1

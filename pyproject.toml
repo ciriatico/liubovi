@@ -1,6 +1,6 @@
 [project]
 name = "liubovi"
-version = "0.2.0"
+version = "0.3.0"
 description = "Learn languages by chatting with a community of agents, with a dictionary at hand"
 requires-python = ">=3.12"
 dependencies = [

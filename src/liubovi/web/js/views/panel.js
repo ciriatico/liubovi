@@ -9,7 +9,7 @@ const wide = () => matchMedia("(min-width: 1121px)").matches;
 export function wordPanel({ scroller, language, action, onclose }) {
   const el = h("aside.side.panel", { hidden: true, ariaLabel: t("dictionary") });
   let current = null;
-  const unmark = () => scroller.querySelector(".word.open")?.classList.remove("open");
+  const unmark = () => scroller.querySelectorAll(".word.open").forEach((word) => word.classList.remove("open"));
 
   function close() {
     current = null;
@@ -19,10 +19,10 @@ export function wordPanel({ scroller, language, action, onclose }) {
     onclose?.();
   }
 
-  /** `request` asks the server for the entry. */
-  async function open(word, target, request) {
+  /** `targets` are the elements of its words. `request` asks the server for the entry. */
+  async function open(word, targets, request) {
     unmark();
-    target.classList.add("open");
+    targets.forEach((target) => target.classList.add("open"));
     const mine = (current = {});
     const body = h("div", {}, searching(word));
     el.hidden = false;
@@ -31,7 +31,7 @@ export function wordPanel({ scroller, language, action, onclose }) {
     el.scrollTop = 0;
     // On a sheet, the word clicked on must not end up underneath.
     scroller.classList.add("under");
-    if (!wide()) target.scrollIntoView({ block: "start" });
+    if (!wide()) targets[0].scrollIntoView({ block: "start" });
     try {
       const entry = await request();
       if (current === mine) body.replaceChildren(drawEntry(entry, { compact: true }));

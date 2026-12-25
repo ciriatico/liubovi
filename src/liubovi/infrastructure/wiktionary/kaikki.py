@@ -88,11 +88,12 @@ class KaikkiWiktionary:
         if language is Language.RUSSIAN:
             query = query.replace(_STRESS, "")
         # Queries come in lower case; names of people and places need the capital.
-        words = await self._fetch_first([query, query.capitalize()], edition[language])
-        if not words and " " not in query:
-            base = await self._base_form(query, language)
-            if base != query:
-                words = await self._fetch_first([base], edition[language])
+        words = await self._fetch_first(_spellings(query), edition[language])
+        if not words:
+            bases = await self._bases(query, language)
+            words = await self._fetch_first(
+                [s for base in bases if base != query for s in _spellings(base)], edition[language]
+            )
         if not words:
             return [], []
         own = [w for w in words if _senses(w)]
@@ -105,6 +106,16 @@ class KaikkiWiktionary:
             word, *lemmas = lemmas
             own = [w for w in await self._fetch(word, edition[language]) if _senses(w)]
         return own, [x for x in lemmas if own and x != own[0]["word"]]
+
+    async def _bases(self, query: str, language: Language) -> list[str]:
+        """What to look for when there is nothing under the query itself."""
+        first, *others = query.split(" ")
+        if others:  # In an expression, the verb usually comes first ("prend part").
+            return [" ".join([await self._base_form(first, language), *others])]
+        if language in (Language.FRENCH, Language.ITALIAN):
+            # An article or a preposition may be stuck to it ("l'accordo").
+            first = first.rpartition("'")[2] or first
+        return [first, await self._base_form(first, language)]
 
     async def _fetch_first(self, spellings: list[str], dictionary: str) -> list[Json]:
         for word in dict.fromkeys(spellings):
@@ -123,6 +134,13 @@ class KaikkiWiktionary:
             return [json.loads(line) for line in response.text.splitlines() if line.strip()]
         except (httpx2.HTTPError, ValueError) as error:
             raise ProviderFailed("Wiktionary could not be reached.") from error
+
+
+def _spellings(query: str) -> list[str]:
+    """Queries come in lower case, but names need the capital. The French edition is the one
+    that writes ’ where the others write '."""
+    found = [query, query.capitalize()]
+    return found + [s.replace("'", "’") for s in found if "'" in s]
 
 
 def _pair(own: list[Json], forms: list[Json], language: Language) -> list[tuple[Json, Json]]:
@@ -173,7 +191,8 @@ def _lemmas(words: list[Json], language: Language, links: tuple[str, ...]) -> li
         for sense in word.get("senses", [])
         for link in links
         for target in sense.get(link, [])
-        if " " not in target["word"].removesuffix(" and")
+        # Several words are more often a note than a word, unless this is an expression too.
+        if " " in word["word"] or " " not in target["word"].removesuffix(" and")
     ]
     if language is Language.RUSSIAN:
         targets = [t.replace(_STRESS, "") for t in targets]

@@ -137,6 +137,7 @@ MIGRATIONS = [
     ALTER TABLE headlines DROP COLUMN read_at;
     ALTER TABLE headlines DROP COLUMN judged_at;
     """,
+    "ALTER TABLE headlines ADD COLUMN interest INTEGER;",
 ]
 
 
