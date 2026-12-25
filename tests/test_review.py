@@ -112,8 +112,8 @@ async def test_corrections_have_their_own_model_and_can_be_off(russian, model):
 async def test_opened_words_come_back_in_an_opener(russian, model, clock):
     chat = await direct(russian)
     sent = await russian.chat.send_text(chat.id, "куда идёшь")
-    await russian.dictionary.open_in(sent.id, "идти", Language.RUSSIAN)
-    await russian.dictionary.open_in(sent.id, "идти", Language.RUSSIAN)
+    await russian.dictionary.open_in_message(sent.id, "идти", Language.RUSSIAN)
+    await russian.dictionary.open_in_message(sent.id, "идти", Language.RUSSIAN)
     [word] = await russian.review.opened_words()
     assert (word.form, word.gloss, word.message) == ("идти", "pt 1", sent)
     await russian.chat.reply(chat.id)
@@ -128,8 +128,8 @@ async def test_a_word_outlives_its_conversation(russian, model):
     a, b, _ = await russian.community.agents()
     group = await russian.community.create_group("", [a.id, b.id], banter=0)
     sent = await russian.chat.send_text(group.id, "куда идёшь")
-    await russian.dictionary.open_in(sent.id, "идти", Language.RUSSIAN)
+    await russian.dictionary.open_in_message(sent.id, "идти", Language.RUSSIAN)
     await russian.community.remove_group(group.id)
     assert (await russian.review.opened_words())[0].message is None
     with pytest.raises(NotFound):
-        await russian.dictionary.open_in(sent.id, "идти", Language.RUSSIAN)
+        await russian.dictionary.open_in_message(sent.id, "идти", Language.RUSSIAN)

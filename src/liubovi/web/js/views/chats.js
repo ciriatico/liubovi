@@ -1,11 +1,12 @@
 import { get, post } from "../api.js";
-import { avatar, busy, h, homeLink, iconButton, toast } from "../dom.js";
+import { startCall } from "../call.js";
+import { avatar, busy, h, homeLink, icon, iconButton, toast } from "../dom.js";
 import { clock, languageName, t } from "../i18n.js";
 import { playUrl, record, speak } from "../speech.js";
 import { agentById, languageOf, recall, remember, store } from "../store.js";
 import { mistakes, words } from "../words.js";
-import { drawEntry, href } from "./dictionary.js";
 import { editGroup } from "./group.js";
+import { wordPanel } from "./panel.js";
 
 const LIVE = "correct-live";
 const path = (id) => `/conversations/${encodeURIComponent(id)}`;
@@ -30,11 +31,19 @@ function openThread(conversation) {
   let live = recall(LIVE) === "yes";
   let opened = null; // The word in the panel: { message id, position in the message }.
   const messages = h("div.messages", { role: "log" });
+  const speaking = h("div.speaking", { hidden: true }); // What is being said in a call.
   const status = h("div.status", { hidden: true });
-  const panel = h("aside.side.panel", { hidden: true, ariaLabel: t("dictionary") });
   const nearEnd = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 160;
   const scroll = () => (messages.scrollTop = messages.scrollHeight);
   const composer = openComposer(id, conversation, language, add);
+  const answer = () => {
+    panel.close();
+    composer.focus();
+  };
+  const panel = wordPanel({
+    scroller: messages, language, onclose: () => (opened = null),
+    action: h("button.main", { onclick: answer }, t("reply")),
+  });
 
   function add(message) {
     if (shown.has(message.id)) return;
@@ -42,7 +51,7 @@ function openThread(conversation) {
     const el = draw(message);
     shown.set(message.id, { message, el });
     messages.querySelector(".none")?.remove();
-    messages.insertBefore(el, status);
+    messages.insertBefore(el, speaking);
     if (message.author_id) composer.replyTo(message.author_name);
     if (atEnd || !message.author_id) scroll();
   }
@@ -98,36 +107,9 @@ function openThread(conversation) {
   }
 
   /** Any word opens its entry, which is remembered to go over later. */
-  async function lookUp(message, word, el) {
-    messages.querySelector(".word.open")?.classList.remove("open");
-    el.classList.add("open");
-    const mine = { message: message.id, position: [...el.closest(".bubble").querySelectorAll(".word")].indexOf(el) };
-    opened = mine;
-    const body = h("div", {}, h("p", {}, t("searching", word)), h("p", {}, h("small", {}, t("slowHint"))));
-    const answer = () => {
-      close();
-      composer.focus();
-    };
-    panel.hidden = false;
-    panel.replaceChildren(iconButton("close", t("close"), close, { className: "icon bare shut" }), body,
-      h("footer.row", {}, h("a.button", { href: href(language, word) }, t("seeAll")), h("button.main", { onclick: answer }, t("reply"))));
-    panel.scrollTop = 0;
-    // On a sheet, the word clicked on must not end up underneath.
-    messages.classList.add("under");
-    if (!wide()) el.scrollIntoView({ block: "start" });
-    try {
-      const entry = await post(`/messages/${message.id}/words`, { word, language });
-      if (opened === mine) body.replaceChildren(drawEntry(entry, { compact: true }));
-    } catch (error) {
-      if (opened === mine) body.replaceChildren(h("p.error", {}, error.message));
-    }
-  }
-
-  function close() {
-    opened = null;
-    panel.hidden = true;
-    messages.classList.remove("under");
-    messages.querySelector(".word.open")?.classList.remove("open");
+  function lookUp(message, word, el) {
+    opened = { message: message.id, position: [...el.closest(".bubble").querySelectorAll(".word")].indexOf(el) };
+    panel.open(word, el, () => post(`/messages/${message.id}/words`, { word, language }));
   }
 
   function update() {
@@ -169,7 +151,55 @@ function openThread(conversation) {
   }
   drawChoices();
 
-  messages.append(status);
+  let call = null;
+  const callButton = h("button.call", { type: "button", title: t("callHint"), onclick: () => ring() }, icon("call"), h("span", {}, t("call")));
+  async function ring() {
+    if (call) return;
+    try {
+      capabilities ??= await get("/capabilities");
+    } catch (error) {
+      return toast(error.message);
+    }
+    if (!capabilities.call_voices) return toast(t("callNeedsKey"));
+    if (call) return;
+    let saving = Promise.resolve();
+    const atEnd = (draw) => {
+      const follow = nearEnd();
+      draw();
+      if (follow) scroll();
+    };
+    const bar = callBar(agentById(conversation.agent_ids[0]), language, {
+      hangUp: () => call?.hangUp(),
+      mute: (muted) => call?.mute(muted),
+    });
+    composer.el.hidden = true;
+    callButton.hidden = true;
+    composer.el.after(bar.el);
+    call = startCall({
+      connect: async (offer) => (await post(`${path(id)}/call`, { offer })).answer,
+      started: bar.started,
+      level: bar.level,
+      heard: (lines) => atEnd(() => {
+        if (lines.length) messages.querySelector(".none")?.remove();
+        speaking.hidden = !lines.length;
+        speaking.replaceChildren(...lines.map((l) => h(l.mine ? "div.msg.mine" : "div.msg", {}, h("p.bubble", { lang: language }, l.text))));
+      }),
+      // One at a time, so that they are kept in order.
+      said: ({ mine, text }) => (saving = saving
+        .then(() => post(`${path(id)}/call/lines`, { text, by_agent: !mine }))
+        .then(add, (error) => toast(error.message))),
+      ended: (problem) => {
+        call = null;
+        bar.close();
+        speaking.hidden = true;
+        composer.el.hidden = false;
+        callButton.hidden = false;
+        if (problem) toast(problem);
+      },
+    });
+  }
+
+  messages.append(speaking, status);
   const el = h("div.view.talking", {},
     h("section.thread", {},
       h("header", {},
@@ -177,9 +207,10 @@ function openThread(conversation) {
         h("h1.clip", { lang: language }, conversation.is_group ? conversation.title : h("a", { href: `#/people/${conversation.agent_ids[0]}` }, conversation.title)),
         conversation.is_group && h("button.more", { title: t("carryOnHint"), onclick: (e) => busy(e.currentTarget, null, () => post(`${path(id)}/carry-on`)) }, t("carryOn")),
         conversation.is_group && iconButton("settings", t("editGroup"), () => editGroup(conversation)),
+        !conversation.is_group && callButton,
         store.profile.corrections_enabled && choices),
       messages, composer.el),
-    panel);
+    panel.el);
   load();
   update();
   if (wide()) setTimeout(composer.focus);
@@ -192,7 +223,49 @@ function openThread(conversation) {
       redraw(review.message_id);
     },
     reload: load,
-    leave: composer.leave,
+    leave: () => {
+      composer.leave();
+      call?.hangUp();
+    },
+  };
+}
+
+/** Takes the place of the composer during a call. */
+function callBar(agent, language, { hangUp, mute }) {
+  const face = avatar(agent.name, agent.id, language, true);
+  const state = h("span.soft", { role: "status" }, t("calling"));
+  const time = h("span.time", { hidden: true });
+  let timer, muted = false;
+  const muteButton = h("button", { type: "button", ariaPressed: "false", disabled: true, onclick: () => {
+    muted = !muted;
+    mute(muted);
+    muteButton.ariaPressed = String(muted);
+    muteButton.textContent = t(muted ? "unmute" : "mute");
+    state.textContent = t(muted ? "muted" : "inCall");
+  } }, t("mute"));
+  return {
+    el: h("div.composer.calling", {}, face, h("div.who", {}, h("strong", { lang: language }, agent.name), h("span", {}, state, time)),
+      muteButton, h("button.main", { type: "button", onclick: () => {
+        state.textContent = t("hangingUp");
+        hangUp();
+      } }, t("hangUp"))),
+    started() {
+      const from = Date.now();
+      const tick = () => {
+        const seconds = Math.floor((Date.now() - from) / 1000);
+        time.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+      };
+      tick();
+      timer = setInterval(tick, 500);
+      time.hidden = false;
+      muteButton.disabled = false;
+      state.textContent = t("inCall");
+    },
+    level: (value) => face.style.setProperty("--level", value),
+    close() {
+      clearInterval(timer);
+      this.el.remove();
+    },
   };
 }
 

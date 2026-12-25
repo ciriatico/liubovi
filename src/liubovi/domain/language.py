@@ -8,6 +8,8 @@ class Language(StrEnum):
     RUSSIAN = "ru"
     POLISH = "pl"
     FRENCH = "fr"
+    ITALIAN = "it"
+    SPANISH = "es"
     ENGLISH = "en"
 
     @property
@@ -20,6 +22,8 @@ _NAMES = {
     Language.RUSSIAN: "Russian",
     Language.POLISH: "Polish",
     Language.FRENCH: "French",
+    Language.ITALIAN: "Italian",
+    Language.SPANISH: "Spanish",
     Language.ENGLISH: "English",
 }
 

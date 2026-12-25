@@ -3,17 +3,19 @@ import { get, post } from "./api.js";
 import { h, homeLink, toast } from "./dom.js";
 import { APP, setBaseLanguage, t } from "./i18n.js";
 import { agentById, loadAgents, loadConversations, store, unreadTotal } from "./store.js";
+import { makeResizable } from "./resize.js";
 import * as accounts from "./views/accounts.js";
 import * as chats from "./views/chats.js";
 import * as dictionary from "./views/dictionary.js";
 import { drawNav as fillNav } from "./views/nav.js";
+import * as news from "./views/news.js";
 import * as onboarding from "./views/onboarding.js";
 import * as people from "./views/people.js";
 import * as review from "./views/review.js";
 import * as settings from "./views/settings.js";
 import * as tasks from "./views/tasks.js";
 
-const VIEWS = { chats, review, dictionary, people, settings, tasks };
+const VIEWS = { chats, news, review, dictionary, people, settings, tasks };
 const app = document.getElementById("app");
 const phone = matchMedia("(max-width: 760px)");
 let shell, main, nav, view, route = [];
@@ -35,10 +37,21 @@ async function show() {
   view?.leave?.();
   const next = VIEWS[route[0]].open(...route.slice(1));
   view = next;
+  makeResizable(next.el);
   // On a phone, the menu with the conversations is the first screen.
   shell.classList.toggle("home", route[0] === "chats" && !route[1]);
   main.replaceChildren(...(next.title ? [h("div.topbar", {}, homeLink(t("chats")), next.title)] : []), next.el);
   drawNav();
+}
+
+/** The same screen in another language, with what was being typed. */
+async function translate() {
+  const typed = new Map([...main.querySelectorAll("textarea[id], input[id]:not([type=checkbox], [type=password])")].map((field) => [field.id, field.value]));
+  await show();
+  for (const [id, value] of typed) {
+    const field = document.getElementById(id);
+    if (field) field.value = value;
+  }
 }
 
 const openConversation = () => (route[0] === "chats" && !document.hidden ? route[1] : null);
@@ -126,7 +139,7 @@ async function start() {
   app.replaceChildren(shell);
   await Promise.all([loadAgents(), loadConversations()]);
   window.addEventListener("hashchange", () => show().then(readOpenConversation));
-  window.addEventListener("languagechanged", show);
+  window.addEventListener("languagechanged", translate);
   phone.addEventListener("change", show);
   document.addEventListener("visibilitychange", readOpenConversation);
   listen();

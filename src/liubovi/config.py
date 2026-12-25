@@ -33,3 +33,6 @@ class Settings(BaseSettings):
     tts_base_url: str = ""
     tts_model: str = "gpt-4o-mini-tts"
     tts_voice: str = "alloy"
+
+    # Calls only exist with an OpenAI key.
+    voice_call_model: str = "gpt-live-1.2"

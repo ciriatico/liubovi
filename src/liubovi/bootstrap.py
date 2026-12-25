@@ -13,17 +13,22 @@ import httpx2
 import openai
 
 from liubovi.application.accounts import AccountService
+from liubovi.application.calls import CallService
 from liubovi.application.chat import ChatService
 from liubovi.application.community import CommunityService
 from liubovi.application.dictionary import DictionaryService
 from liubovi.application.model_access import ModelAccess
+from liubovi.application.news import NewsService
 from liubovi.application.ports import (
     Clock,
     LanguageModel,
     LanguageModels,
+    NewsReader,
     ReferenceDictionary,
     SpeechToText,
     TextToSpeech,
+    Vocabulary,
+    VoiceCalls,
 )
 from liubovi.application.review import ReviewService
 from liubovi.application.tutoring import TutoringService
@@ -36,6 +41,7 @@ from liubovi.infrastructure.events import InMemoryEventBus
 from liubovi.infrastructure.llm.claude import ClaudeModel
 from liubovi.infrastructure.llm.openai_compatible import OpenAICompatibleModel
 from liubovi.infrastructure.llm.registry import ConfiguredModels
+from liubovi.infrastructure.news.web import WebNews, refuse_private_addresses
 from liubovi.infrastructure.passwords import ScryptHasher
 from liubovi.infrastructure.persistence import accounts as accounts_db
 from liubovi.infrastructure.persistence import repositories as sqlite
@@ -45,6 +51,8 @@ from liubovi.infrastructure.speech.openai_compatible import (
     OpenAICompatibleSpeaker,
     OpenAICompatibleTranscriber,
 )
+from liubovi.infrastructure.speech.openai_live import ONLY_IN_CALLS, OpenAILiveCalls
+from liubovi.infrastructure.vocabulary import FrequencyLists, base_form
 from liubovi.infrastructure.wiktionary.kaikki import KaikkiWiktionary
 
 
@@ -54,7 +62,9 @@ class Container:
 
     community: CommunityService
     chat: ChatService
+    calls: CallService
     dictionary: DictionaryService
+    news: NewsService
     review: ReviewService
     tutoring: TutoringService
     models: LanguageModels
@@ -71,8 +81,11 @@ class Outside:
 
     models: LanguageModels
     reference: ReferenceDictionary
+    news: NewsReader
+    vocabulary: Vocabulary
     speech_to_text: SpeechToText | None = None
     text_to_speech: TextToSpeech | None = None
+    voice_calls: VoiceCalls | None = None
     pause: Callable[[float], Awaitable[None]] = asyncio.sleep
 
 
@@ -94,21 +107,36 @@ def connect_outside(settings: Settings) -> Outside:
             anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key, timeout=180),
             settings.claude_model,
         )
+    calls = None
     if settings.openai_api_key:
-        models["openai"] = OpenAICompatibleModel(
-            openai.AsyncOpenAI(api_key=settings.openai_api_key, timeout=180),
-            "OpenAI",
-            settings.openai_model,
-        )
+        client = openai.AsyncOpenAI(api_key=settings.openai_api_key, timeout=180)
+        models["openai"] = OpenAICompatibleModel(client, "OpenAI", settings.openai_model)
+        calls = OpenAILiveCalls(client.with_options(timeout=30), settings.voice_call_model)
     stt = _speech_client(settings, settings.stt_base_url)
     tts = _speech_client(settings, settings.tts_base_url)
     return Outside(
         ConfiguredModels(models),
         KaikkiWiktionary(
-            httpx2.AsyncClient(timeout=20, headers={"User-Agent": "language-dictionary"})
+            httpx2.AsyncClient(timeout=20, headers={"User-Agent": "language-dictionary"}), base_form
         ),
+        WebNews(
+            httpx2.AsyncClient(
+                timeout=20,
+                headers={"User-Agent": "language-news-reader"},
+                event_hooks={"request": [refuse_private_addresses]},
+            )
+        ),
+        FrequencyLists(),
         OpenAICompatibleTranscriber(stt, settings.stt_model) if stt else None,
-        OpenAICompatibleSpeaker(tts, settings.tts_model, settings.tts_voice) if tts else None,
+        OpenAICompatibleSpeaker(
+            tts,
+            settings.tts_model,
+            settings.tts_voice,
+            () if settings.tts_base_url else ONLY_IN_CALLS,
+        )
+        if tts
+        else None,
+        calls,
     )
 
 
@@ -135,6 +163,7 @@ async def build_container(
         conversations = sqlite.SqliteConversations(db)
         messages = sqlite.SqliteMessages(db)
         words = sqlite.SqliteWords(db)
+        headlines = sqlite.SqliteHeadlines(db)
         events = InMemoryEventBus()
         access = ModelAccess(outside.models, profiles)
         container = Container(
@@ -153,6 +182,7 @@ async def build_container(
                 text_to_speech=outside.text_to_speech,
                 pause=outside.pause,
             ),
+            calls=CallService(conversations, messages, agents, profiles, outside.voice_calls),
             dictionary=DictionaryService(
                 sqlite.SqliteEntries(db),
                 outside.reference,
@@ -160,6 +190,16 @@ async def build_container(
                 access,
                 words,
                 messages,
+                headlines,
+                clock,
+            ),
+            news=NewsService(
+                sqlite.SqliteEditors(db),
+                headlines,
+                outside.news,
+                outside.vocabulary,
+                profiles,
+                access,
                 clock,
             ),
             review=ReviewService(

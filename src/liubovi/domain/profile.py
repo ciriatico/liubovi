@@ -1,6 +1,14 @@
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 from liubovi.domain.language import BaseLanguage, Language, Level
+
+
+class Definitions(StrEnum):
+    """The language the dictionary explains words in."""
+
+    BASE = "base"  # Translated into the base language.
+    WORD = "word"  # The language of the word itself.
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,7 @@ class Profile:
     corrections_enabled: bool = True
     # None means the default model.
     correction_model: ModelRef | None = None
+    definitions: Definitions = Definitions.BASE
 
     def level_in(self, language: Language) -> Level:
         return self.levels.get(language, Level.A2)

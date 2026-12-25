@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-from liubovi.domain.language import BaseLanguage, Language
+from liubovi.domain.language import Language
 
 
 @dataclass(frozen=True)
@@ -36,7 +36,8 @@ class Entry:
     query: str
     headword: str
     language: Language
-    base_language: BaseLanguage
+    # The language of the definitions and of the grammatical labels.
+    explained_in: Language
     pronunciation: str
     parts_of_speech: list[PartOfSpeech]
     synonyms: list[str]

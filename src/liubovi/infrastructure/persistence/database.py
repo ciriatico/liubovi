@@ -93,6 +93,50 @@ MIGRATIONS = [
     );
     CREATE INDEX opened_words_by_message ON opened_words(message_id);
     """,
+    """
+    ALTER TABLE entries RENAME COLUMN base_language TO explained_in;
+    UPDATE entries SET data = json_remove(
+        json_set(data, '$.explained_in', json_extract(data, '$.base_language')), '$.base_language'
+    );
+    CREATE TABLE editor (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        data TEXT NOT NULL
+    );
+    CREATE TABLE headlines (
+        id TEXT PRIMARY KEY,
+        language TEXT NOT NULL,
+        source TEXT NOT NULL,
+        title TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        url TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        judged_at TEXT,
+        place INTEGER,
+        reason TEXT,
+        read_at TEXT,
+        excerpt TEXT NOT NULL,
+        paragraphs TEXT,
+        difficulty TEXT,
+        UNIQUE (language, url)
+    );
+    CREATE INDEX headlines_by_date ON headlines(language, published_at);
+    ALTER TABLE opened_words ADD COLUMN headline_id TEXT
+        REFERENCES headlines(id) ON DELETE SET NULL;
+    CREATE INDEX opened_words_by_headline ON opened_words(headline_id);
+    """,
+    "ALTER TABLE headlines ADD COLUMN image TEXT NOT NULL DEFAULT '';",
+    """
+    CREATE TABLE read_news (
+        language TEXT NOT NULL,
+        url TEXT NOT NULL,
+        read_at TEXT NOT NULL,
+        PRIMARY KEY (language, url)
+    );
+    INSERT INTO read_news SELECT language, url, read_at FROM headlines WHERE read_at IS NOT NULL;
+    DELETE FROM headlines WHERE read_at IS NULL AND reason IS NULL;
+    ALTER TABLE headlines DROP COLUMN read_at;
+    ALTER TABLE headlines DROP COLUMN judged_at;
+    """,
 ]
 
 

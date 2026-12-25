@@ -4,7 +4,15 @@ from liubovi.bootstrap import Outside, build_container
 from liubovi.config import Settings
 from liubovi.domain.language import BaseLanguage, Language, Level
 from liubovi.infrastructure.llm.registry import ConfiguredModels
-from tests.fakes import FakeClock, FakeModel, FakeSpeech, wiktionary
+from tests.fakes import (
+    FakeCalls,
+    FakeClock,
+    FakeModel,
+    FakeNews,
+    FakeSpeech,
+    FakeVocabulary,
+    wiktionary,
+)
 
 
 @pytest.fixture
@@ -27,9 +35,23 @@ async def no_pause(_):
 
 
 @pytest.fixture
-def outside(model):
+def news(clock):
+    return FakeNews(clock)
+
+
+@pytest.fixture
+def outside(model, news):
     speech = FakeSpeech()
-    return Outside(ConfiguredModels({"local": model}), wiktionary(), speech, speech, no_pause)
+    return Outside(
+        ConfiguredModels({"local": model}),
+        wiktionary(),
+        news,
+        FakeVocabulary(),
+        speech,
+        speech,
+        FakeCalls(),
+        no_pause,
+    )
 
 
 @pytest.fixture
