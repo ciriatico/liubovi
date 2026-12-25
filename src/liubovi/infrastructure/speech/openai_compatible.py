@@ -1,3 +1,5 @@
+from collections.abc import Collection
+
 import openai
 
 from liubovi.application.ports import Audio
@@ -33,16 +35,25 @@ class OpenAICompatibleTranscriber:
 
 
 class OpenAICompatibleSpeaker:
-    def __init__(self, client: openai.AsyncOpenAI, model: str, default_voice: str) -> None:
+    def __init__(
+        self,
+        client: openai.AsyncOpenAI,
+        model: str,
+        default_voice: str,
+        unknown_voices: Collection[str] = (),
+    ) -> None:
         self._client = client
         self._model = model
         self._default_voice = default_voice
+        self._unknown = unknown_voices
 
     async def speak(self, text: str, voice: str) -> Audio:
+        if not voice or voice in self._unknown:
+            voice = self._default_voice
         try:
             response = await self._client.audio.speech.create(
                 model=self._model,
-                voice=voice or self._default_voice,
+                voice=voice,
                 input=text,
                 response_format="mp3",
             )

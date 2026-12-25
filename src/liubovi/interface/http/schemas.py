@@ -4,7 +4,8 @@ from liubovi.domain.agent import Agent, Role
 from liubovi.domain.conversation import DEFAULT_BANTER, MAX_BANTER
 from liubovi.domain.exercise import ExerciseKind
 from liubovi.domain.language import BaseLanguage, Language, Level
-from liubovi.domain.profile import ModelRef, Profile
+from liubovi.domain.news import Editor, Source
+from liubovi.domain.profile import Definitions, ModelRef, Profile
 
 
 class ModelRefBody(BaseModel):
@@ -39,6 +40,7 @@ class ProfileBody(OnboardingBody):
     initiative_enabled: bool
     corrections_enabled: bool = True
     correction_model: ModelRefBody | None = None
+    definitions: Definitions = Definitions.BASE
 
     def to_domain(self, onboarded: bool) -> Profile:
         return Profile(
@@ -50,7 +52,34 @@ class ProfileBody(OnboardingBody):
             onboarded=onboarded,
             corrections_enabled=self.corrections_enabled,
             correction_model=self.correction_model.to_domain() if self.correction_model else None,
+            definitions=self.definitions,
         )
+
+
+class SourceBody(BaseModel):
+    name: str = Field(min_length=1, max_length=60)
+    url: str = Field(pattern=r"^https?://", max_length=500)
+
+
+class EditorBody(BaseModel):
+    name: str = Field(max_length=40)
+    likes: str = Field("", max_length=2000)
+    avoids: str = Field("", max_length=2000)
+    model: ModelRefBody | None = None
+    sources: dict[Language, list[SourceBody]]
+
+    def to_domain(self) -> Editor:
+        return Editor(
+            name=self.name,
+            likes=self.likes.strip(),
+            avoids=self.avoids.strip(),
+            model=self.model.to_domain() if self.model else None,
+            sources={k: [Source(s.name, s.url) for s in v] for k, v in self.sources.items()},
+        )
+
+
+class AddressBody(BaseModel):
+    address: str = Field(min_length=1, max_length=500)
 
 
 class AgentBody(BaseModel):
@@ -81,12 +110,24 @@ class GroupBody(BaseModel):
     banter: int = Field(DEFAULT_BANTER, ge=0, le=MAX_BANTER)
 
 
+class CallBody(BaseModel):
+    offer: str = Field(min_length=1, max_length=100_000)
+
+
+class SpokenBody(BaseModel):
+    text: str = Field(min_length=1, max_length=8000)
+    by_agent: bool
+
+
 class TextBody(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
 class WordBody(BaseModel):
     word: str = Field(min_length=1, max_length=80)
+
+
+class WordInMessageBody(WordBody):
     language: Language
 
 

@@ -86,3 +86,17 @@ def test_nothing_but_the_accounts_is_open_to_strangers(client):
         for method in methods:
             if path not in public:
                 assert client.request(method, path, json={}).status_code == 401, (method, path)
+
+
+def test_a_call(client):
+    client.post("/api/accounts", json={"base_language": "en", "levels": {"pl": "A1"}})
+    assert client.get("/api/capabilities").json()["call_voices"][0]["name"] == "bossa"
+    agent = {
+        "name": "Zosia", "role": "colleague", "language": "pl", "personality": "", "interests": [],
+    }  # fmt: skip
+    client.post("/api/agents", json=agent)
+    chat = client.get("/api/conversations").json()[0]["conversation"]
+    url = f"/api/conversations/{chat['id']}/call"
+    assert client.post(url, json={"offer": "o"}).json() == {"answer": "answer to o"}
+    line = client.post(f"{url}/lines", json={"text": "halo", "by_agent": True})
+    assert (line.status_code, line.json()["author_name"]) == (201, "Zosia")

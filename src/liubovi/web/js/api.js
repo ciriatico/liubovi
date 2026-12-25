@@ -17,7 +17,7 @@ async function call(method, path, body) {
   if (data?.code === "not_signed_in") location.reload();
   if (data?.code === "wrong_password") throw new Error(t("wrongPassword"));
   if (data?.code === "provider_unavailable") throw new Error(`${t("notConfigured")} ${data.detail}`);
-  throw new Error(typeof data?.detail === "string" ? data.detail : t("invalid"));
+  throw Object.assign(new Error(typeof data?.detail === "string" ? data.detail : t("invalid")), { status: response.status });
 }
 
 export const get = (path) => call("GET", path);

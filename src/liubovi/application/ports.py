@@ -4,6 +4,7 @@ Adapters in `infrastructure` implement these protocols. Nothing here knows
 about HTTP, SQL or any AI vendor.
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal, Protocol
@@ -14,6 +15,7 @@ from liubovi.domain.conversation import Conversation, Message
 from liubovi.domain.exercise import Exercise
 from liubovi.domain.language import BaseLanguage, Language, Level
 from liubovi.domain.lexicon import Entry
+from liubovi.domain.news import Editor, Headline, Source
 from liubovi.domain.profile import Profile
 from liubovi.domain.review import OpenedWord, Review
 
@@ -66,11 +68,82 @@ class TextToSpeech(Protocol):
     async def speak(self, text: str, voice: str) -> Audio: ...
 
 
+@dataclass(frozen=True)
+class CallVoice:
+    name: str
+    # None = speaks any language.
+    language: Language | None = None
+    presentation: Literal["feminine", "masculine"] | None = None
+
+
+class VoiceCalls(Protocol):
+    """A model that listens and speaks, connected to the browser over WebRTC."""
+
+    voices: Sequence[CallVoice]
+
+    async def start(
+        self,
+        prompt: Prompt,
+        greeting: str,
+        *,
+        language: Language,
+        voice: str,
+        patient: bool,
+        offer: str,
+    ) -> str:
+        """Takes the browser's session description (SDP) and gives the model's.
+
+        `patient` waits longer before taking a pause for the end of a sentence.
+        A voice it does not have becomes a default one for the language.
+        """
+        ...
+
+
 class ReferenceDictionary(Protocol):
     """Where words, forms and pronunciations come from. Never a language model."""
 
-    async def find(self, query: str, language: Language, base: BaseLanguage) -> Entry | None:
-        """Definitions come in English; grammatical labels, in the base language."""
+    async def find(self, query: str, language: Language, labels: Language) -> Entry | None:
+        """Definitions come in English; grammatical labels, in the language asked for."""
+        ...
+
+    async def find_native(self, query: str, language: Language) -> Entry | None:
+        """Everything in the language of the word itself."""
+        ...
+
+
+@dataclass(frozen=True)
+class FoundHeadline:
+    title: str
+    summary: str
+    url: str
+    published_at: datetime
+    # What the feed itself has of the text. Often nothing, or only the beginning.
+    excerpt: list[str] = field(default_factory=list)
+    # The address of its picture, if there is one.
+    image: str = ""
+
+
+@dataclass(frozen=True)
+class FoundArticle:
+    paragraphs: list[str]
+    image: str = ""
+
+
+class NewsReader(Protocol):
+    async def headlines(self, source: Source) -> list[FoundHeadline]: ...
+
+    async def find_source(self, address: str) -> Source:
+        """Raises InvalidInput when there is no feed there."""
+        ...
+
+    async def article(self, url: str, title: str) -> FoundArticle:
+        """The paragraphs of the article, without its title."""
+        ...
+
+
+class Vocabulary(Protocol):
+    async def ranks(self, language: Language) -> Mapping[str, int]:
+        """How common each word is: 1 for the most common one, all its forms alike."""
         ...
 
 
@@ -108,12 +181,49 @@ class MessageRepository(Protocol):
 
 class EntryRepository(Protocol):
     async def find(
-        self, query: str, language: Language, base_language: BaseLanguage
+        self, query: str, language: Language, explained_in: Language
     ) -> Entry | None: ...
     async def save(self, entry: Entry) -> None: ...
-    async def recent(
-        self, language: Language, base_language: BaseLanguage, limit: int
-    ) -> list[Entry]: ...
+    async def recent(self, language: Language, limit: int) -> list[Entry]: ...
+
+
+class EditorRepository(Protocol):
+    async def get(self) -> Editor: ...
+    async def save(self, editor: Editor) -> None: ...
+
+
+@dataclass(frozen=True)
+class Story:
+    """A headline with its text, as far as it is known."""
+
+    headline: Headline
+    # What the feed has of it, and the whole of it, from its page.
+    excerpt: list[str] = field(default_factory=list)
+    paragraphs: list[str] = field(default_factory=list)
+
+
+class HeadlineRepository(Protocol):
+    """Only the news on the screen now, and the addresses of what was read lately."""
+
+    async def get(self, headline_id: str) -> Story: ...
+    async def all(self, language: Language) -> list[Story]:
+        """The editor's picks first, in order, and then the others, newest first."""
+        ...
+
+    async def replace(self, language: Language, stories: list[Story]) -> None:
+        """These take the place of all the others of that language. The picks come in order."""
+        ...
+
+    async def update(self, story: Story) -> None:
+        """Nothing happens if it is no longer there."""
+        ...
+
+    async def mark_read(self, headline: Headline, now: datetime) -> None: ...
+    async def read(self, language: Language) -> dict[str, datetime]:
+        """Address -> when it was read, whether it is still on the screen or not."""
+        ...
+
+    async def forget_read(self, before: datetime) -> None: ...
 
 
 class ExerciseRepository(Protocol):

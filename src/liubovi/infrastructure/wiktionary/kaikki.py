@@ -1,14 +1,15 @@
 import json
 import re
+from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import quote
 
 import httpx2
 
 from liubovi.domain.errors import ProviderFailed
-from liubovi.domain.language import BaseLanguage, Language
+from liubovi.domain.language import Language
 from liubovi.domain.lexicon import Entry, Example, PartOfSpeech, Sense
-from liubovi.infrastructure.wiktionary.inflections import tables
+from liubovi.infrastructure.wiktionary.inflections import italian_spelling, tables
 from liubovi.infrastructure.wiktionary.labels import label
 
 BASE_URL = "https://kaikki.org"
@@ -16,12 +17,23 @@ MAX_SENSES = 6
 MAX_EXAMPLES = 2
 MAX_EXAMPLE_LENGTH = 160
 
-_FOLDERS = {
-    Language.PORTUGUESE: "Portuguese",
-    Language.RUSSIAN: "Russian",
-    Language.POLISH: "Polish",
-    Language.FRENCH: "French",
-    Language.ENGLISH: "English",
+_ENGLISH_EDITION = {
+    Language.PORTUGUESE: "dictionary/Portuguese",
+    Language.RUSSIAN: "dictionary/Russian",
+    Language.POLISH: "dictionary/Polish",
+    Language.FRENCH: "dictionary/French",
+    Language.ITALIAN: "dictionary/Italian",
+    Language.SPANISH: "dictionary/Spanish",
+    Language.ENGLISH: "dictionary/English",
+}
+_OWN_EDITIONS = {
+    Language.PORTUGUESE: "ptwiktionary/Português",
+    Language.RUSSIAN: "ruwiktionary/Русский",
+    Language.POLISH: "plwiktionary/język polski",
+    Language.FRENCH: "frwiktionary/Français",
+    Language.ITALIAN: "itwiktionary/Italiano",
+    Language.SPANISH: "eswiktionary/Español",
+    Language.ENGLISH: "dictionary/English",
 }
 _OLD = {"obsolete", "archaic", "dated", "historical", "Middle"}
 _GRAMMAR = (
@@ -34,36 +46,75 @@ Json = dict[str, Any]
 
 
 class KaikkiWiktionary:
-    """The English Wiktionary, as extracted and published by kaikki.org.
+    """Wiktionary, as extracted and published by kaikki.org.
 
-    Definitions are in English whatever the base language; labels follow it.
+    The English edition has the forms of the words of every language, and definitions in
+    English. For definitions in the word's own language, there is that language's edition.
+
+    Many inflected forms have no page ("чувствительными"): `base_form` tells which word to try.
     """
 
-    def __init__(self, client: httpx2.AsyncClient) -> None:
+    def __init__(
+        self,
+        client: httpx2.AsyncClient,
+        base_form: Callable[[str, Language], Awaitable[str]],
+    ) -> None:
         self._client = client
+        self._base_form = base_form
 
-    async def find(self, query: str, language: Language, base: BaseLanguage) -> Entry | None:
+    async def find(self, query: str, language: Language, labels: Language) -> Entry | None:
+        words, see_also = await self._look_up(query, language, _ENGLISH_EDITION)
+        if not words:
+            return None
+        return _entry(query, [(w, w) for w in words], language, labels, see_also, "en")
+
+    async def find_native(self, query: str, language: Language) -> Entry | None:
+        if language is Language.ENGLISH:
+            return await self.find(query, language, language)
+        forms, see_also = await self._look_up(query, language, _ENGLISH_EDITION)
+        # The English edition knows more inflected forms: it says which word to look for.
+        word = forms[0]["word"] if forms else query
+        own, others = await self._look_up(word, language, _OWN_EDITIONS)
+        if not own:
+            return None
+        pairs = _pair(own, sorted(forms, key=_is_letter), language)
+        code = language.value.split("-")[0]
+        return _entry(query, pairs, language, language, see_also or others, code)
+
+    async def _look_up(
+        self, query: str, language: Language, edition: dict[Language, str]
+    ) -> tuple[list[Json], list[str]]:
+        """The words with that spelling, and others that it can be a form of."""
         if language is Language.RUSSIAN:
             query = query.replace(_STRESS, "")
         # Queries come in lower case; names of people and places need the capital.
-        for word in dict.fromkeys([query, query.capitalize()]):
-            if words := await self._fetch(word, language):
-                break
-        else:
-            return None
+        words = await self._fetch_first([query, query.capitalize()], edition[language])
+        if not words and " " not in query:
+            base = await self._base_form(query, language)
+            if base != query:
+                words = await self._fetch_first([base], edition[language])
+        if not words:
+            return [], []
         own = [w for w in words if _senses(w)]
-        lemmas = _lemmas(words, language, ("form_of",) if own else ("form_of", "alt_of"))
+        if (forms := _lemmas(words, language, ("form_of",))) and all(map(_is_marginal, own)):
+            own = []  # "è" is a form of "essere" before it is the name of a letter.
+        lemmas = forms if own else forms + _lemmas(words, language, ("alt_of",))
+        lemmas = list(dict.fromkeys(lemmas))
         if not own and lemmas:
             # Nothing but an inflected form ("idę"): show the word it comes from ("iść").
             word, *lemmas = lemmas
-            own = [w for w in await self._fetch(word, language) if _senses(w)]
-        if not own:
-            return None
-        return _entry(query, own, language, base, [x for x in lemmas if x != own[0]["word"]])
+            own = [w for w in await self._fetch(word, edition[language]) if _senses(w)]
+        return own, [x for x in lemmas if own and x != own[0]["word"]]
 
-    async def _fetch(self, word: str, language: Language) -> list[Json]:
+    async def _fetch_first(self, spellings: list[str], dictionary: str) -> list[Json]:
+        for word in dict.fromkeys(spellings):
+            if words := await self._fetch(word, dictionary):
+                return words
+        return []
+
+    async def _fetch(self, word: str, dictionary: str) -> list[Json]:
         path = "/".join(quote(part, safe="") for part in (word[0], word[:2], word))
-        url = f"{BASE_URL}/dictionary/{_FOLDERS[language]}/meaning/{path}.jsonl"
+        url = f"{BASE_URL}/{quote(dictionary)}/meaning/{path}.jsonl"
         try:
             response = await self._client.get(url)
             if response.status_code == 404:
@@ -74,24 +125,55 @@ class KaikkiWiktionary:
             raise ProviderFailed("Wiktionary could not be reached.") from error
 
 
+def _pair(own: list[Json], forms: list[Json], language: Language) -> list[tuple[Json, Json]]:
+    """Each word of the language's own edition with its twin in the English one, which has the
+    forms. Among homonyms, the twin is the one with the most forms in common."""
+
+    def spellings(word: Json) -> set[str]:
+        return {f["form"].replace(_STRESS, "") for f in word.get("forms", [])}
+
+    pairs = []
+    for word in own:
+        mine = spellings(word)
+        in_common = {
+            i: len(mine & spellings(f)) for i, f in enumerate(forms) if f["pos"] == word["pos"]
+        }
+        best = max(in_common, key=lambda i: in_common[i], default=None)
+        # With no twin there are no forms: those of the other editions were never checked.
+        twin = {"word": word["word"], "pos": word["pos"]} if best is None else forms[best]
+        pairs.append((len(forms) if best is None else best, word, twin))
+    pairs.sort(key=lambda p: p[0])
+    return [(word, twin) for _, word, twin in pairs]
+
+
 def _senses(word: Json) -> list[Json]:
     """The current meanings, without the ones that only point to another word."""
     current = [
         s
         for s in word.get("senses", [])
-        if s.get("glosses") and not s.get("form_of") and not s.get("alt_of")
+        if s.get("glosses")
+        and not s.get("form_of")
+        and not s.get("alt_of")
+        and "definizione mancante" not in s["glosses"][-1]  # The Italian edition's "to do".
     ]
     return [s for s in current if not _OLD & set(s.get("tags", []))] or current
 
 
+def _is_marginal(word: Json) -> bool:
+    if _is_letter(word) or word["pos"] == "intj":
+        return True
+    return all(_OLD & set(s.get("tags", [])) for s in _senses(word))
+
+
 def _lemmas(words: list[Json], language: Language, links: tuple[str, ...]) -> list[str]:
     targets = [
-        target["word"]
+        # The extraction leaves "avere and (obsolete) havere" as "avere and".
+        target["word"].removesuffix(" and")
         for word in words
         for sense in word.get("senses", [])
         for link in links
         for target in sense.get(link, [])
-        if " " not in target["word"]
+        if " " not in target["word"].removesuffix(" and")
     ]
     if language is Language.RUSSIAN:
         targets = [t.replace(_STRESS, "") for t in targets]
@@ -99,13 +181,19 @@ def _lemmas(words: list[Json], language: Language, links: tuple[str, ...]) -> li
 
 
 def _entry(
-    query: str, words: list[Json], language: Language, base: BaseLanguage, see_also: list[str]
+    query: str,
+    words: list[tuple[Json, Json]],
+    language: Language,
+    labels: Language,
+    see_also: list[str],
+    edition: str,
 ) -> Entry:
+    """`words` are pairs: where the definitions come from, and where the forms do."""
     # A letter of the alphabet matters less than the word spelled like it ("я", "a").
-    words = sorted(words, key=_is_letter)
+    words = sorted(words, key=lambda pair: _is_letter(pair[0]))
     parts: list[PartOfSpeech] = []
-    for word in words:
-        part = _part(word, language, base)
+    for word, forms in words:
+        part = _part(word["pos"], forms, language, labels)
         # Wiktionary splits by etymology; what matters here is the word class.
         twin = next((p for p in parts if _same_word(p, part)), None)
         if twin is None:
@@ -115,26 +203,30 @@ def _entry(
             twin.inflections.extend(part.inflections)
         room = MAX_SENSES - len(twin.senses)
         twin.senses.extend(_sense(s) for s in _senses(word)[:room])
-    title = words[0]["word"]
+    defined, inflected = ([pair[i] for pair in words] for i in (0, 1))
+    title = quote(defined[0]["word"])
+    section = quote(
+        (_ENGLISH_EDITION if edition == "en" else _OWN_EDITIONS)[language].split("/")[1]
+    )
     return Entry(
         query=query,
-        headword=_headword(words[0]),
+        headword=_headword(inflected[0], language),
         language=language,
-        base_language=base,
-        pronunciation=_pronunciation(words, language),
+        explained_in=labels,
+        pronunciation=_pronunciation(inflected, language) or _pronunciation(defined, language),
         parts_of_speech=parts,
-        synonyms=_synonyms(words),
+        synonyms=_synonyms(defined),
         see_also=see_also,
-        source_url=f"https://en.wiktionary.org/wiki/{quote(title)}#{_FOLDERS[language]}",
+        source_url=f"https://{edition}.wiktionary.org/wiki/{title}#{section}",
     )
 
 
-def _part(word: Json, language: Language, base: BaseLanguage) -> PartOfSpeech:
+def _part(pos: str, word: Json, language: Language, labels: Language) -> PartOfSpeech:
     return PartOfSpeech(
-        name=label(base, word["pos"]),
-        grammar=_grammar(word, base),
+        name=label(labels, pos),
+        grammar=_grammar(word, labels),
         senses=[],
-        inflections=tables(word.get("forms", []), word["word"], word["pos"], language, base),
+        inflections=tables(word.get("forms", []), word["word"], pos, language, labels),
     )
 
 
@@ -153,22 +245,23 @@ def _is_letter(word: Json) -> bool:
     )
 
 
-def _headword(word: Json) -> str:
+def _headword(word: Json, language: Language) -> str:
     canonical = (f["form"] for f in word.get("forms", []) if "canonical" in f.get("tags", []))
-    return next(canonical, word["word"])
+    found = next(canonical, word["word"])
+    return italian_spelling(found) if language is Language.ITALIAN else found
 
 
-def _grammar(word: Json, base: BaseLanguage) -> str:
+def _grammar(word: Json, labels: Language) -> str:
     forms = word.get("forms", [])
-    tags = set(_senses(word)[0].get("tags", []))
+    tags = {t for s in _senses(word)[:1] for t in s.get("tags", [])}
     for form in forms:
         if "canonical" in form.get("tags", []):
             tags |= set(form["tags"])
-    notes = [label(base, t) for t in _GRAMMAR if t in tags]
+    notes = [label(labels, t) for t in _GRAMMAR if t in tags]
     for aspect in ("perfective", "imperfective"):
         partners = [f["form"] for f in forms if f.get("tags") == [aspect] and "source" not in f]
         if partners:
-            notes.append(f"{label(base, aspect)}: {', '.join(partners)}")
+            notes.append(f"{label(labels, aspect)}: {', '.join(partners)}")
     return ", ".join(notes)
 
 
@@ -182,6 +275,8 @@ def _pronunciation(words: list[Json], language: Language) -> str:
 
 def _sense(sense: Json) -> Sense:
     *parents, gloss = sense["glosses"]
+    # "to have (done something); See Category:Italian transitive verbs" is for its editors.
+    gloss = re.sub(r"[;,.]?\s*See (also )?Category:.*", "", gloss) or gloss
     # A sub-sense may only make sense next to its parent ("to make" > "to create").
     if parents and len(parents[-1]) <= 40:
         gloss = f"{parents[-1].rstrip(':')}: {gloss}"
@@ -205,6 +300,9 @@ def _synonyms(words: list[Json]) -> list[str]:
         for word in words
         for owner in (word, *_senses(word))
         for s in owner.get("synonyms", [])
-        if s.get("word") and not _OLD & set(s.get("tags", []))
+        # Some editions leave notes among the synonyms: "gw. (Śląsk) dóm".
+        if s.get("word")
+        and not _OLD & set(s.get("tags", []))
+        and re.fullmatch(r"[^()?.]+", s["word"])
     ]
     return list(dict.fromkeys(found))[:8]

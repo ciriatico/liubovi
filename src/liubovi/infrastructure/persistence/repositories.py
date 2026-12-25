@@ -1,17 +1,20 @@
 import json
 from dataclasses import asdict
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import aiosqlite
 
+from liubovi.application.ports import Story
 from liubovi.domain.agent import Agent, Role
 from liubovi.domain.conversation import Conversation, Message
 from liubovi.domain.errors import NotFound
 from liubovi.domain.exercise import Correction, Exercise, ExerciseKind, Mistake
 from liubovi.domain.language import BaseLanguage, Language, Level
 from liubovi.domain.lexicon import Entry, Example, InflectionTable, PartOfSpeech, Sense
-from liubovi.domain.profile import ModelRef, Profile
+from liubovi.domain.news import Editor, Headline, Source
+from liubovi.domain.profile import Definitions, ModelRef, Profile
+from liubovi.domain.reading import Difficulty
 from liubovi.domain.review import OpenedWord, Piece, Review
 
 Row = aiosqlite.Row
@@ -67,6 +70,7 @@ class SqliteProfiles(_Repository):
             # Profiles saved before these existed do not have them.
             corrections_enabled=data.get("corrections_enabled", True),
             correction_model=ModelRef(**model) if (model := data.get("correction_model")) else None,
+            definitions=Definitions(data.get("definitions", Definitions.BASE)),
         )
 
     async def save(self, profile: Profile) -> None:
@@ -199,30 +203,27 @@ def _message(row: Row) -> Message:
 
 
 class SqliteEntries(_Repository):
-    async def find(self, query: str, language: Language, base_language: BaseLanguage):
+    async def find(self, query: str, language: Language, explained_in: Language) -> Entry | None:
         row = await self._one(
-            "SELECT data FROM entries WHERE language = ? AND base_language = ? AND query = ?",
+            "SELECT data FROM entries WHERE language = ? AND explained_in = ? AND query = ?",
             language,
-            base_language,
+            explained_in,
             query,
         )
         return _entry(json.loads(row["data"])) if row else None
 
     async def save(self, entry: Entry) -> None:
         await self._db.execute(
-            "INSERT OR REPLACE INTO entries (language, base_language, query, data) "
+            "INSERT OR REPLACE INTO entries (language, explained_in, query, data) "
             "VALUES (?, ?, ?, ?)",
-            (entry.language, entry.base_language, entry.query, _json(asdict(entry))),
+            (entry.language, entry.explained_in, entry.query, _json(asdict(entry))),
         )
 
-    async def recent(
-        self, language: Language, base_language: BaseLanguage, limit: int
-    ) -> list[Entry]:
+    async def recent(self, language: Language, limit: int) -> list[Entry]:
         rows = await self._all(
-            "SELECT data FROM entries WHERE language = ? AND base_language = ? "
-            "ORDER BY saved_at DESC LIMIT ?",
+            "SELECT data, max(saved_at) AS latest FROM entries WHERE language = ? "
+            "GROUP BY query ORDER BY latest DESC LIMIT ?",
             language,
-            base_language,
             limit,
         )
         return [_entry(json.loads(r["data"])) for r in rows]
@@ -233,7 +234,7 @@ def _entry(data: dict[str, Any]) -> Entry:
         query=data["query"],
         headword=data["headword"],
         language=Language(data["language"]),
-        base_language=BaseLanguage(data["base_language"]),
+        explained_in=Language(data["explained_in"]),
         pronunciation=data["pronunciation"],
         parts_of_speech=[
             PartOfSpeech(
@@ -312,6 +313,7 @@ class SqliteWords(_Repository):
             "form": word.form,
             "gloss": word.gloss,
             "message_id": word.message.id if word.message else None,
+            "headline_id": word.headline.id if word.headline else None,
             "opened_at": word.opened_at.isoformat(),
             "brought_back": 0,
         }
@@ -343,14 +345,131 @@ class SqliteWords(_Repository):
 
     async def _word(self, row: Row) -> OpenedWord:
         message = await self._one("SELECT * FROM messages WHERE id = ?", row["message_id"])
+        headline = await self._one(
+            "SELECT h.*, r.read_at FROM headlines h LEFT JOIN read_news r USING (language, url) "
+            "WHERE h.id = ?",
+            row["headline_id"],
+        )
         return OpenedWord(
             language=Language(row["language"]),
             headword=row["headword"],
             form=row["form"],
             gloss=row["gloss"],
-            message=_message(message) if message else None,
             opened_at=datetime.fromisoformat(row["opened_at"]),
+            message=_message(message) if message else None,
+            headline=_headline(headline) if headline else None,
         )
+
+
+class SqliteEditors(_Repository):
+    async def get(self) -> Editor:
+        row = await self._one("SELECT data FROM editor WHERE id = 1")
+        if row is None:
+            return Editor()
+        data = json.loads(row["data"])
+        return Editor(
+            name=data["name"],
+            likes=data["likes"],
+            avoids=data["avoids"],
+            model=ModelRef(**data["model"]) if data["model"] else None,
+            sources={Language(k): [Source(**s) for s in v] for k, v in data["sources"].items()},
+        )
+
+    async def save(self, editor: Editor) -> None:
+        await self._upsert("editor", "id", {"id": 1, "data": _json(asdict(editor))})
+
+
+class SqliteHeadlines(_Repository):
+    _SELECT = "SELECT h.*, r.read_at FROM headlines h LEFT JOIN read_news r USING (language, url)"
+
+    async def get(self, headline_id: str) -> Story:
+        row = await self._one(f"{self._SELECT} WHERE h.id = ?", headline_id)
+        if row is None:
+            raise NotFound("This piece of news is no longer here.")
+        return _story(row)
+
+    async def all(self, language: Language) -> list[Story]:
+        rows = await self._all(
+            f"{self._SELECT} WHERE h.language = ? "
+            "ORDER BY h.reason IS NULL, h.place, h.published_at DESC",
+            language,
+        )
+        return [_story(r) for r in rows]
+
+    async def replace(self, language: Language, stories: list[Story]) -> None:
+        for place, story in enumerate(stories):
+            # Only the picks have an order of their own.
+            order = None if story.headline.reason is None else place
+            await self._upsert("headlines", "id", _story_values(story) | {"place": order})
+        await self._db.execute(
+            "DELETE FROM headlines WHERE language = ? "
+            "AND id NOT IN (SELECT value FROM json_each(?))",
+            (language, _json([s.headline.id for s in stories])),
+        )
+
+    async def update(self, story: Story) -> None:
+        await self._db.execute(
+            "UPDATE headlines SET paragraphs = ?, difficulty = ?, image = ? WHERE id = ?",
+            (
+                _json(story.paragraphs),
+                story.headline.difficulty,
+                story.headline.image,
+                story.headline.id,
+            ),
+        )
+
+    async def mark_read(self, headline: Headline, now: datetime) -> None:
+        await self._db.execute(
+            "INSERT OR IGNORE INTO read_news (language, url, read_at) VALUES (?, ?, ?)",
+            (headline.language, headline.url, _utc(now)),
+        )
+
+    async def read(self, language: Language) -> dict[str, datetime]:
+        rows = await self._all("SELECT url, read_at FROM read_news WHERE language = ?", language)
+        return {r["url"]: datetime.fromisoformat(r["read_at"]) for r in rows}
+
+    async def forget_read(self, before: datetime) -> None:
+        await self._db.execute(
+            "DELETE FROM read_news WHERE read_at < ? AND NOT EXISTS (SELECT 1 FROM headlines h "
+            "WHERE h.language = read_news.language AND h.url = read_news.url)",
+            (_utc(before),),
+        )
+
+
+def _utc(moment: datetime) -> str:
+    """Sites write dates in their own time zones, and these are compared as text."""
+    return moment.astimezone(UTC).isoformat()
+
+
+def _story(row: Row) -> Story:
+    paragraphs = json.loads(row["paragraphs"]) if row["paragraphs"] else []
+    return Story(_headline(row), json.loads(row["excerpt"]), paragraphs)
+
+
+def _story_values(story: Story) -> dict[str, Any]:
+    values = asdict(story.headline)
+    del values["read_at"]  # Kept apart, because it outlives the news.
+    return values | {
+        "published_at": _utc(story.headline.published_at),
+        "excerpt": _json(story.excerpt),
+        "paragraphs": _json(story.paragraphs),
+    }
+
+
+def _headline(row: Row) -> Headline:
+    return Headline(
+        id=row["id"],
+        language=Language(row["language"]),
+        source=row["source"],
+        title=row["title"],
+        summary=row["summary"],
+        url=row["url"],
+        published_at=datetime.fromisoformat(row["published_at"]),
+        reason=row["reason"],
+        read_at=_time(row["read_at"]),
+        difficulty=Difficulty(row["difficulty"]) if row["difficulty"] else None,
+        image=row["image"],
+    )
 
 
 class SqliteExercises(_Repository):

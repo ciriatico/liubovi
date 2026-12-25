@@ -1,6 +1,6 @@
 [project]
 name = "liubovi"
-version = "0.1.0"
+version = "0.2.0"
 description = "Learn languages by chatting with a community of agents, with a dictionary at hand"
 requires-python = ">=3.12"
 dependencies = [
@@ -8,10 +8,14 @@ dependencies = [
     "anthropic>=2.25",
     "fastapi>=0.168",
     "httpx2>=2",
+    "lxml>=6",
     "openai>=3.76",
     "pydantic-settings>=2.16",
     "python-multipart>=0.0.20",
+    "simplemma>=1.1",
+    "trafilatura>=2.4",
     "uvicorn>=0.38",
+    "wordfreq>=3.1",
 ]
 
 [dependency-groups]

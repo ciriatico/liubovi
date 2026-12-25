@@ -9,8 +9,11 @@ import pytest
 
 from liubovi.application.ports import Prompt, Turn
 from liubovi.domain.errors import ProviderFailed
+from liubovi.domain.language import Language
 from liubovi.infrastructure.llm.claude import ClaudeModel
 from liubovi.infrastructure.llm.openai_compatible import OpenAICompatibleModel
+from liubovi.infrastructure.speech.openai_compatible import OpenAICompatibleSpeaker
+from liubovi.infrastructure.speech.openai_live import ONLY_IN_CALLS, OpenAILiveCalls
 
 PROMPT = Prompt("be kind", [Turn("user", "hi")])
 
@@ -89,3 +92,62 @@ async def test_local_failures():
         await local([], "half an ans", finish="length").write(PROMPT, "m")
     with pytest.raises(ProviderFailed):
         await local([], "not json").write_json(PROMPT, "m", {})
+
+
+def calls(sent, status=201):
+    body = {"session": {"id": "live_1"}, "transport": {"type": "webrtc", "sdp": "the answer"}}
+    client = openai.AsyncOpenAI(api_key="k", http_client=server(sent, status, body))
+    return OpenAILiveCalls(client, "gpt-live-1.2")
+
+
+async def start_call(calls, language=Language.RUSSIAN, voice="", patient=True):
+    prompt = Prompt("be Katya", [Turn("user", "hi"), Turn("assistant", "привет")])
+    return await calls.start(
+        prompt, "greet", language=language, voice=voice, patient=patient, offer="the offer"
+    )
+
+
+async def test_call_request():
+    sent = []
+    assert await start_call(calls(sent)) == "the answer"
+    assert sent[0]["transport"] == {"type": "webrtc", "sdp": "the offer"}
+    session = sent[0]["session"]
+    assert (session["model"], session["instructions"]) == ("gpt-live-1.2", "be Katya")
+    said = [(m["role"], m["content"][0]["type"], m["content"][0]["text"]) for m in session["input"]]
+    assert said == [
+        ("user", "input_text", "hi"),
+        ("assistant", "output_text", "привет"),
+        ("developer", "input_text", "greet"),
+    ]
+    assert session["speech_eagerness"] == "low"
+
+
+@pytest.mark.parametrize(
+    ("language", "wanted", "used"),
+    [
+        (Language.RUSSIAN, "", "marin"),
+        (Language.RUSSIAN, "cedar", "cedar"),
+        (Language.FRENCH, "", "brise"),
+        (Language.FRENCH, "voice-of-another-service", "brise"),
+    ],
+)
+async def test_call_voice(language, wanted, used):
+    sent = []
+    await start_call(calls(sent), language, wanted)
+    assert sent[0]["session"]["audio"]["output"]["voice"] == used
+
+
+async def test_a_call_that_fails_is_not_tried_again():
+    sent = []
+    with pytest.raises(ProviderFailed):
+        await start_call(calls(sent, 500))
+    assert len(sent) == 1
+
+
+async def test_voices_of_calls_do_not_reach_speech_synthesis():
+    sent = []
+    client = openai.AsyncOpenAI(api_key="k", http_client=server(sent, 200, {}))
+    speaker = OpenAICompatibleSpeaker(client, "tts", "alloy", ONLY_IN_CALLS)
+    for voice in ("bossa", "", "coral"):
+        await speaker.speak("oi", voice)
+    assert [s["voice"] for s in sent] == ["alloy", "alloy", "coral"]

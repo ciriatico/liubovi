@@ -9,6 +9,7 @@ from difflib import SequenceMatcher
 from liubovi.domain.conversation import Message
 from liubovi.domain.exercise import Mistake
 from liubovi.domain.language import Language
+from liubovi.domain.news import Headline
 
 
 @dataclass(frozen=True)
@@ -38,16 +39,17 @@ class Review:
 
 @dataclass(frozen=True)
 class OpenedWord:
-    """A word the learner clicked on in a conversation."""
+    """A word the learner clicked on in a conversation or in the news."""
 
     language: Language
     headword: str
-    # As it was written in the message.
+    # As it was written there.
     form: str
     gloss: str
-    # None when the conversation has been deleted since.
-    message: Message | None
     opened_at: datetime
+    # Where it was. Neither, when that has been deleted since.
+    message: Message | None = None
+    headline: Headline | None = None
 
 
 def _words(text: str) -> list[str]:

@@ -6,14 +6,18 @@ from liubovi.application.model_access import ModelAccess
 from liubovi.application.ports import (
     Clock,
     EntryRepository,
+    HeadlineRepository,
     MessageRepository,
     ProfileRepository,
     ReferenceDictionary,
     WordRepository,
 )
+from liubovi.domain.conversation import Message
 from liubovi.domain.errors import InvalidInput, NotFound, ProviderFailed, ProviderUnavailable
-from liubovi.domain.language import BaseLanguage, Language
+from liubovi.domain.language import Language
 from liubovi.domain.lexicon import Entry, Example, Sense, normalize_query
+from liubovi.domain.news import Headline
+from liubovi.domain.profile import Definitions
 from liubovi.domain.review import OpenedWord
 
 log = logging.getLogger(__name__)
@@ -32,6 +36,7 @@ class DictionaryService:
         models: ModelAccess,
         words: WordRepository,
         messages: MessageRepository,
+        headlines: HeadlineRepository,
         clock: Clock,
     ) -> None:
         self._entries = entries
@@ -40,36 +45,62 @@ class DictionaryService:
         self._models = models
         self._words = words
         self._messages = messages
+        self._headlines = headlines
         self._clock = clock
 
-    async def open_in(self, message_id: str, word: str, language: Language) -> Entry:
-        """Looks up a word the learner clicked on in a message, and remembers it."""
+    async def open_in_message(self, message_id: str, word: str, language: Language) -> Entry:
+        """Looks up a word the learner clicked on in a conversation, and remembers it."""
         message = await self._messages.get(message_id)
         entry = await self.look_up(word, language)
+        await self._remember(entry, word, message=message)
+        return entry
+
+    async def open_in_news(self, headline_id: str, word: str) -> Entry:
+        headline = (await self._headlines.get(headline_id)).headline
+        entry = await self.look_up(word, headline.language)
+        await self._remember(entry, word, headline=headline)
+        return entry
+
+    async def _remember(
+        self,
+        entry: Entry,
+        word: str,
+        message: Message | None = None,
+        headline: Headline | None = None,
+    ) -> None:
         senses = [s for p in entry.parts_of_speech for s in p.senses]
         await self._words.save(
             OpenedWord(
-                language=language,
+                language=entry.language,
                 headword=entry.headword,
                 form=word.strip(),
                 gloss=senses[0].definition if senses else "",
-                message=message,
                 opened_at=self._clock.now(),
+                message=message,
+                headline=headline,
             )
         )
-        return entry
 
     async def look_up(self, word: str, language: Language, refresh: bool = False) -> Entry:
         query = normalize_query(word)
         if not query or len(query) > MAX_QUERY:
             raise InvalidInput(f"Type a word or expression of up to {MAX_QUERY} characters.")
-        base = (await self._profiles.get()).base_language
+        profile = await self._profiles.get()
+        base = Language(profile.base_language)
+        # Nobody needs a word of their own language translated from English.
+        if profile.definitions is Definitions.WORD or language is base:
+            if not refresh and (known := await self._entries.find(query, language, language)):
+                return known
+            if entry := await self._reference.find_native(query, language):
+                await self._entries.save(entry)
+                return entry
+            # That edition does not have every word: better translated than nothing.
         if not refresh and (known := await self._entries.find(query, language, base)):
             return known
         entry = await self._reference.find(query, language, base)
         if entry is None:
             raise NotFound(f"“{query}” was not found in {language.english_name}.")
-        if base is not BaseLanguage.ENGLISH:
+        if base is not Language.ENGLISH:
             try:
                 entry = await self._translate(entry)
             except (ProviderFailed, ProviderUnavailable) as error:
@@ -80,8 +111,7 @@ class DictionaryService:
         return entry
 
     async def recent(self, language: Language, limit: int = 20) -> list[Entry]:
-        base = (await self._profiles.get()).base_language
-        return await self._entries.recent(language, base, limit)
+        return await self._entries.recent(language, limit)
 
     async def _translate(self, entry: Entry) -> Entry:
         senses = [s for p in entry.parts_of_speech for s in p.senses]

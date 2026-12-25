@@ -9,6 +9,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
 
 from liubovi.application.accounts import SESSION_LIFE
+from liubovi.application.news_sources import SUGGESTED_SOURCES
 from liubovi.application.ports import Audio
 from liubovi.bootstrap import Container, Root
 from liubovi.domain.account import Account
@@ -157,6 +158,8 @@ async def capabilities(app: App):
         "providers": await asyncio.gather(*(describe(n) for n in app.models.names())),
         "speech_to_text": app.can_transcribe,
         "text_to_speech": app.can_speak,
+        # None when calls are not possible.
+        "call_voices": app.calls.voices,
     }
 
 
@@ -243,6 +246,20 @@ async def send_audio(app: App, conversation_id: str, file: UploadFile):
     return message
 
 
+@router.post("/conversations/{conversation_id}/call")
+async def start_call(app: App, conversation_id: str, body: schemas.CallBody):
+    """Only connects the two ends. The audio does not pass through here."""
+    return {"answer": await app.calls.start(conversation_id, body.offer)}
+
+
+@router.post("/conversations/{conversation_id}/call/lines", status_code=201)
+async def write_down(app: App, conversation_id: str, body: schemas.SpokenBody):
+    message = await app.chat.write_down(conversation_id, body.text, body.by_agent)
+    if message.from_learner:
+        _in_background(app, app.review.review_new(conversation_id))
+    return message
+
+
 @router.post("/conversations/{conversation_id}/retry", status_code=202)
 async def retry(app: App, conversation_id: str, body: schemas.RetryBody):
     _in_background(app, app.chat.retry(conversation_id, body.agent_id))
@@ -316,8 +333,8 @@ async def forget_word(app: App, language: Language, headword: str):
 
 
 @router.post("/messages/{message_id}/words")
-async def open_word(app: App, message_id: str, body: schemas.WordBody):
-    return await app.dictionary.open_in(message_id, body.word, body.language)
+async def open_word(app: App, message_id: str, body: schemas.WordInMessageBody):
+    return await app.dictionary.open_in_message(message_id, body.word, body.language)
 
 
 @router.get("/dictionary/{language}/recent")
@@ -328,6 +345,44 @@ async def recent_entries(app: App, language: Language):
 @router.get("/dictionary/{language}")
 async def look_up(app: App, language: Language, word: str, refresh: bool = False):
     return await app.dictionary.look_up(word, language, refresh)
+
+
+# --- News ---
+
+
+@router.get("/news-editor")
+async def get_editor(app: App):
+    return {"editor": await app.news.editor(), "suggested": SUGGESTED_SOURCES}
+
+
+@router.put("/news-editor")
+async def save_editor(app: App, body: schemas.EditorBody):
+    return await app.news.save_editor(body.to_domain())
+
+
+@router.post("/news-sources/find")
+async def find_source(app: App, body: schemas.AddressBody):
+    return await app.news.find_source(body.address)
+
+
+@router.get("/news/{language}")
+async def news(app: App, language: Language):
+    return await app.news.page(language)
+
+
+@router.post("/news/{language}/refresh")
+async def refresh_news(app: App, language: Language):
+    return await app.news.refresh(language)
+
+
+@router.post("/headlines/{headline_id}/open")
+async def open_headline(app: App, headline_id: str):
+    return await app.news.open(headline_id)
+
+
+@router.post("/headlines/{headline_id}/words")
+async def open_word_in_news(app: App, headline_id: str, body: schemas.WordBody):
+    return await app.dictionary.open_in_news(headline_id, body.word)
 
 
 # --- Exercises ---

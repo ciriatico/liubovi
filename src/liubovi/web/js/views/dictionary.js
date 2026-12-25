@@ -1,12 +1,17 @@
 import { get } from "../api.js";
 import { avatar, h, iconButton } from "../dom.js";
-import { baseLanguage, LANGUAGES, t } from "../i18n.js";
+import { baseLanguage, LANGUAGES, languageName, t } from "../i18n.js";
 import { speak } from "../speech.js";
 import { agentById, directWith, languageOf, learned, recall, remember, store } from "../store.js";
 import { languagePicker } from "./fields.js";
+import { searching } from "./panel.js";
 
 const REMEMBERED = "dictionary-language";
 export const href = (language, word) => `#/dictionary/${language}/${encodeURIComponent(word)}`;
+
+/** What to say when a word could not be shown. */
+export const failure = (error, word, language) =>
+  error.status === 404 ? t("wordNotFound", word, languageName(language)) : error.message;
 
 export function open(code, word) {
   const saved = recall(REMEMBERED);
@@ -28,7 +33,7 @@ export function open(code, word) {
     recent.replaceChildren(...(entries.length ? [h("h2", {}, t("recent")), chips(language, entries.map((e) => [e.query, e.headword]))] : []));
   };
   const lookUp = async (refresh = false) => {
-    body.replaceChildren(h("p", {}, t("searching", word)), h("p", {}, h("small", {}, t("slowHint"))));
+    body.replaceChildren(...searching(word));
     try {
       const entry = await get(`/dictionary/${language}?${new URLSearchParams({ word, refresh })}`);
       body.replaceChildren(drawEntry(entry, { again: () => lookUp(true) }));
@@ -37,7 +42,7 @@ export function open(code, word) {
       seen.replaceChildren(...[...whereSeen(where), ...useIt(where, language)]);
       seen.hidden = !seen.childNodes.length;
     } catch (error) {
-      body.replaceChildren(h("div.error.row", {}, h("p.grow", {}, error.message), h("button", { onclick: () => lookUp() }, t("retry"))));
+      body.replaceChildren(h("div.error.row", {}, h("p.grow", {}, failure(error, word, language)), h("button", { onclick: () => lookUp() }, t("retry"))));
     }
     drawRecent();
   };
@@ -55,8 +60,12 @@ export function open(code, word) {
   };
 }
 
-/** The message where the word was clicked on. */
+/** The message or the piece of news where the word was clicked on. */
 function whereSeen(opened) {
+  if (opened?.headline) {
+    const { id, language, title, source } = opened.headline;
+    return [h("h2", {}, t("whereSeen")), h("a.seen", { href: `#/news/${language}/${id}` }, h("strong", { lang: language }, title), h("small", {}, source))];
+  }
   if (!opened?.message) return [];
   const { message, form, language } = opened;
   const at = message.text.toLocaleLowerCase(language).indexOf(form.toLocaleLowerCase(language));
@@ -91,6 +100,9 @@ export function drawEntry(entry, { compact = false, again } = {}) {
   const { language } = entry;
   // The stress mark on Russian headwords is for reading, not for speaking.
   const plain = entry.headword.normalize("NFD").replace(/\u0301/g, language === "ru" ? "" : "\u0301").normalize("NFC");
+  // Every edition of Wiktionary explains words in its own language.
+  const native = entry.source_url.startsWith(`https://${language.slice(0, 2)}.wiktionary.org/`);
+  const translatable = !native && baseLanguage() !== "en";
   const parts = compact ? entry.parts_of_speech.slice(0, 2) : entry.parts_of_speech;
   return h(compact ? "article.entry.compact" : "article.entry", {},
     h("header", {},
@@ -111,10 +123,14 @@ export function drawEntry(entry, { compact = false, again } = {}) {
       entry.see_also.length > 0 && h("section", {}, h("h3", {}, t("seeAlso")), chips(language, entry.see_also.map((w) => [w, w]))),
       h("footer", {},
         h("p", {}, h("a", { href: entry.source_url, target: "_blank", rel: "noreferrer" }, t("wiktionary")), " (CC BY-SA). ",
-          entry.translated_by ? t("translatedBy", entry.translated_by) : baseLanguage() !== "en" && t("notTranslated")),
-        baseLanguage() !== "en" && h("button", { onclick: again }, t("translateAgain"))),
+          entry.translated_by ? t("translatedBy", entry.translated_by) : translatable && t("notTranslated"),
+          !native && store.profile.definitions === "word" && ` ${t("noNative", languageName(language))}`),
+        translatable && h("button", { onclick: again }, t("translateAgain"))),
     ]);
 }
+
+// "Singular" and "plural" as the tables have them, in every language a word can be explained in.
+const PLURALS = { singular: "plural", "ед. число": "мн. число", "l. poj.": "l. mn.", singulier: "pluriel", singolare: "plurale" };
 
 /** Singular and plural with the same rows become two columns of one table. */
 function sideBySide(tables) {
@@ -122,7 +138,7 @@ function sideBySide(tables) {
   const joined = [];
   for (const table of tables) {
     const last = joined.at(-1);
-    if (table.title === "plural" && last?.titles[0] === "singular" && last.labels === labels(table)) {
+    if (last && PLURALS[last.titles[0]] === table.title && last.labels === labels(table)) {
       last.titles.push(table.title);
       last.rows.forEach((row, i) => row.push(table.rows[i][1]));
     } else joined.push({ titles: [table.title], labels: labels(table), rows: table.rows.map((row) => [...row]) });

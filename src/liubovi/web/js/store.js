@@ -1,4 +1,5 @@
-import { get } from "./api.js";
+import { get, put } from "./api.js";
+import { setBaseLanguage } from "./i18n.js";
 
 /** What several screens need. Screens reload it through these functions. */
 export const store = {
@@ -25,3 +26,10 @@ export const directWith = (agent) =>
 export const languageOf = (conversation) => agentById(conversation.agent_ids[0])?.language;
 export const unreadTotal = () => store.conversations.reduce((sum, c) => sum + c.unread, 0);
 export const learned = () => Object.keys(store.profile.levels);
+
+export async function saveProfile(changes) {
+  store.profile = await put("/profile", { ...store.profile, ...changes });
+  store.account.name = store.profile.name;
+  setBaseLanguage(store.profile.base_language);
+  window.dispatchEvent(new Event("languagechanged"));
+}

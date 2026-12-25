@@ -1,15 +1,31 @@
 import { restart } from "../account.js";
 import { post, put } from "../api.js";
 import { busy, h, toast } from "../dom.js";
-import { setBaseLanguage, t } from "../i18n.js";
-import { store } from "../store.js";
-import { baseLanguagePicker, levelsPicker, modelPicker } from "./fields.js";
+import { languageName, t } from "../i18n.js";
+import { saveProfile, store } from "../store.js";
+import { baseLanguagePicker, levelsPicker, modelPicker, options } from "./fields.js";
+
+const NAMES = { claude: "Claude (Anthropic)", openai: "OpenAI" };
+const KEYS = {
+  claude: ["ANTHROPIC_API_KEY", "https://platform.claude.com/settings/keys"],
+  openai: ["OPENAI_API_KEY", "https://platform.openai.com/api-keys"],
+};
+
+/** Keys stay in a file on the server, and never pass through the browser. */
+function notConnected(name) {
+  const [variable, address] = KEYS[name];
+  return h("div.card", {}, h("h3", {}, NAMES[name]), h("p", {}, t("notConnected")),
+    h("p", {}, h("a", { href: address, target: "_blank", rel: "noreferrer" }, t("createKey")), t("addKey", variable)),
+    h("code", {}, "docker compose up -d"));
+}
 
 export function open() {
   const { profile } = store;
   const name = h("input", { id: "name", value: profile.name, maxLength: 60 });
   const base = baseLanguagePicker(profile.base_language);
   const levels = levelsPicker(profile.levels);
+  const definitions = h("select", { id: "definitions" }, options([
+    ["base", t("definitionsBase", languageName(profile.base_language))], ["word", t("definitionsWord")]], profile.definitions));
   const initiative = h("input", { type: "checkbox", id: "initiative", checked: profile.initiative_enabled });
   const model = modelPicker(profile.default_model, false);
   const corrections = h("input", { type: "checkbox", id: "corrections", checked: profile.corrections_enabled });
@@ -21,21 +37,19 @@ export function open() {
     const chosen = levels.value();
     if (!Object.keys(chosen).length) return toast(t("pickLanguage"));
     busy(button, null, async () => {
-      store.profile = await put("/profile", {
+      await saveProfile({
         name: name.value, base_language: base.value, levels: chosen,
         default_model: model.value(), initiative_enabled: initiative.checked,
-        corrections_enabled: corrections.checked, correction_model: correctionModel.value(),
+        definitions: definitions.value, corrections_enabled: corrections.checked, correction_model: correctionModel.value(),
       });
-      store.account.name = store.profile.name;
-      setBaseLanguage(store.profile.base_language);
-      window.dispatchEvent(new Event("languagechanged"));
       toast(t("saved"));
     });
   };
   model.capabilities.then((c) =>
     connections.replaceChildren(
-      ...c.providers.map((p) => h("div.card", {}, h("h3", {}, p.name), p.problem ? h("p", {}, p.problem) : h("p", {}, t("ready")), h("small", {}, p.default_model))),
-      h("div.card", {}, h("h3", {}, t("audio")), h("p", {}, t(c.speech_to_text ? "sttOn" : "sttOff")), h("p", {}, t(c.text_to_speech ? "ttsOn" : "ttsOff"))),
+      ...c.providers.map((p) => h("div.card", {}, h("h3", {}, NAMES[p.name] ?? t("localModel")), p.problem ? h("p", {}, p.problem) : h("p", {}, t("ready")), h("small", {}, p.default_model))),
+      ...Object.keys(NAMES).filter((name) => !c.providers.some((p) => p.name === name)).map(notConnected),
+      h("div.card", {}, h("h3", {}, t("audio")), h("p", {}, t(c.speech_to_text ? "sttOn" : "sttOff")), h("p", {}, t(c.text_to_speech ? "ttsOn" : "ttsOff")), h("p", {}, t(c.call_voices ? "callsOn" : "callsOff"))),
     )).catch((error) => connections.replaceChildren(h("p.error", {}, error.message)));
   return {
     title: t("settings"),
@@ -44,6 +58,7 @@ export function open() {
         h("label.field", {}, t("yourName"), name),
         h("label.field", {}, t("baseLanguage"), base),
         h("div.group", {}, h("strong", {}, t("learning")), levels.el),
+        h("label.field", {}, t("definitions"), definitions, h("small", {}, t("definitionsHint"))),
         h("label.check", {}, initiative, t("initiativeOn")),
         h("div.group", {}, h("strong", {}, t("defaultModel")), model.el),
         h("div.group", {}, h("h2", {}, t("corrections")), h("label.check", {}, corrections, t("correctionsOn")),

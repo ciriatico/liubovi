@@ -48,7 +48,7 @@ class OpenAICompatibleModel:
         try:
             return sorted([m.id async for m in self._client.models.list()])
         except openai.APIError as error:
-            raise ProviderFailed(f"{self._label}: {_describe(error)}") from error
+            raise ProviderFailed(f"{self._label}: {describe(error)}") from error
 
     async def _ask(self, prompt: Prompt, model: str, **extra: Any) -> str:
         messages: list[Any] = [{"role": "system", "content": prompt.system}]
@@ -58,7 +58,7 @@ class OpenAICompatibleModel:
                 model=model, messages=messages, **self._options, **extra
             )
         except openai.APIError as error:
-            raise ProviderFailed(f"{self._label}: {_describe(error)}") from error
+            raise ProviderFailed(f"{self._label}: {describe(error)}") from error
         choice = response.choices[0] if response.choices else None
         if choice is None or choice.finish_reason in ("length", "content_filter"):
             reason = choice.finish_reason if choice else "no choices"
@@ -70,7 +70,7 @@ class OpenAICompatibleModel:
         return text
 
 
-def _describe(error: openai.APIError) -> str:
+def describe(error: openai.APIError) -> str:
     match error:
         case openai.AuthenticationError():
             return "the API key was rejected."

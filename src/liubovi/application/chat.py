@@ -141,6 +141,14 @@ class ChatService:
         await self._audio.save(audio_id, audio)
         return await self._add(conversation_id, None, text.strip(), audio_id=audio_id)
 
+    async def write_down(self, conversation_id: str, text: str, by_agent: bool) -> Message:
+        """Something said in a call. It was already answered there, and already heard."""
+        conversation = await self._conversations.get(conversation_id)
+        agent = (await self._members(conversation))[0] if by_agent else None
+        message = await self._add(conversation_id, agent, text.strip())
+        await self.mark_read(conversation_id)
+        return message
+
     # --- Agents' messages ---
 
     async def reply(self, conversation_id: str) -> None:

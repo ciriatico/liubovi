@@ -40,7 +40,17 @@ function edit(agent) {
   const minutes = agent?.initiative_minutes ?? 240;
   const choices = [...new Set([...INTERVALS, minutes])].sort((a, b) => a - b);
   const initiative = h("select", { id: "agent-initiative" }, options(choices.map((m) => [String(m), interval(m)]), String(minutes)));
-  const voice = h("input", { id: "agent-voice", maxLength: 80, value: agent?.voice ?? "" });
+  const voice = h("input", { id: "agent-voice", maxLength: 80, value: agent?.voice ?? "", placeholder: t("automatic") });
+  const known = h("datalist", { id: "voices" });
+  voice.setAttribute("list", "voices");
+  const suggest = async () => {
+    const { call_voices } = await get("/capabilities");
+    const fits = (v) => !v.language || v.language === language.value;
+    known.replaceChildren(...(call_voices ?? []).filter(fits).map((v) =>
+      h("option", { value: v.name }, v.language ? `${t(v.presentation)}, ${languageName(v.language)}` : t("anyLanguage"))));
+  };
+  suggest().catch(() => {});
+  language.addEventListener("change", () => suggest().catch(() => {}));
   const model = modelPicker(agent?.model, true);
   const button = h("button.main", {}, t("save"));
   const finish = async (target) => {
@@ -91,7 +101,7 @@ function edit(agent) {
       h("label.field", {}, t("instructions"), instructions),
       h("label.field", {}, t("initiative"), initiative),
       h("div.group", {}, h("strong", {}, t("provider")), model.el),
-      h("label.field", {}, t("voice"), voice),
+      h("label.field", {}, t("voice"), voice, known, h("small", {}, t("voiceHint"))),
       button,
       agent && h("button.bare", { type: "button", onclick: remove }, t("remove"))));
 }
