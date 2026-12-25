@@ -466,6 +466,7 @@ def _headline(row: Row) -> Headline:
         url=row["url"],
         published_at=datetime.fromisoformat(row["published_at"]),
         reason=row["reason"],
+        interest=row["interest"],
         read_at=_time(row["read_at"]),
         difficulty=Difficulty(row["difficulty"]) if row["difficulty"] else None,
         image=row["image"],

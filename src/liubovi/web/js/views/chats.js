@@ -2,6 +2,7 @@ import { get, post } from "../api.js";
 import { startCall } from "../call.js";
 import { avatar, busy, h, homeLink, icon, iconButton, toast } from "../dom.js";
 import { clock, languageName, t } from "../i18n.js";
+import { pickPhrases } from "../phrase.js";
 import { playUrl, record, speak } from "../speech.js";
 import { agentById, languageOf, recall, remember, store } from "../store.js";
 import { mistakes, words } from "../words.js";
@@ -29,7 +30,7 @@ function openThread(conversation) {
   const shown = new Map(); // Message id -> { message, el }.
   const reviews = new Map(); // Message id -> review.
   let live = recall(LIVE) === "yes";
-  let opened = null; // The word in the panel: { message id, position in the message }.
+  let opened = null; // What is in the panel: { message id, positions in the message }.
   const messages = h("div.messages", { role: "log" });
   const speaking = h("div.speaking", { hidden: true }); // What is being said in a call.
   const status = h("div.status", { hidden: true });
@@ -70,7 +71,7 @@ function openThread(conversation) {
     const mine = !message.author_id;
     const review = live && mine ? reviews.get(message.id) : null;
     const fixes = review && !review.dismissed ? mistakes(review) : [];
-    const clickable = (text) => words(text, language, (word, el) => lookUp(message, word, el));
+    const clickable = (text) => words(text, language, (word, el) => lookUp(message, word, [el]));
     const play = async () => {
       capabilities ??= await get("/capabilities");
       if (message.audio_id || capabilities.text_to_speech) await playUrl(`/api/messages/${message.id}/audio`);
@@ -82,7 +83,7 @@ function openThread(conversation) {
       fixes.length
         ? review.pieces.map((p) => (p.correction === null ? clickable(p.text) : h("span.slip", {}, clickable(p.text))))
         : clickable(message.text));
-    if (opened?.message === message.id) bubble.querySelectorAll(".word")[opened.position]?.classList.add("open");
+    if (opened?.message === message.id) bubble.querySelectorAll(".word").forEach((el, i) => opened.positions.includes(i) && el.classList.add("open"));
     if (mine) return h("div.msg.mine", {}, message.audio_id && listen, h("div", {}, bubble, fixes.length > 0 && drawFixes(message, fixes)));
     return h("div.msg", {},
       avatar(message.author_name, message.author_id, language),
@@ -107,9 +108,10 @@ function openThread(conversation) {
   }
 
   /** Any word opens its entry, which is remembered to go over later. */
-  function lookUp(message, word, el) {
-    opened = { message: message.id, position: [...el.closest(".bubble").querySelectorAll(".word")].indexOf(el) };
-    panel.open(word, el, () => post(`/messages/${message.id}/words`, { word, language }));
+  function lookUp(message, word, els) {
+    const all = [...els[0].closest(".bubble").querySelectorAll(".word")];
+    opened = { message: message.id, positions: els.map((el) => all.indexOf(el)) };
+    panel.open(word, els, () => post(`/messages/${message.id}/words`, { word, language }));
   }
 
   function update() {
@@ -199,6 +201,10 @@ function openThread(conversation) {
     });
   }
 
+  pickPhrases(messages, (phrase, els) => {
+    const item = [...shown.values()].find(({ el }) => el.contains(els[0]));
+    if (item) lookUp(item.message, phrase, els);
+  });
   messages.append(speaking, status);
   const el = h("div.view.talking", {},
     h("section.thread", {},

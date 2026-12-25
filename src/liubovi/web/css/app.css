@@ -120,6 +120,9 @@ nav .foot .pair button[aria-pressed=true] { background: var(--ink-line); color: 
 .msg.mine > button { margin: 0 -8px 0 0; }
 .word { cursor: pointer; border-radius: 5px; padding: 1px 0; }
 .word:hover { box-shadow: 0 2px 0 var(--ink); border-radius: 0; }
+.word.picked { background: var(--sky); border-radius: 0; box-shadow: none; }
+:is(.bubble, .paragraph, .article h1)::selection, :is(.bubble, .paragraph, .article h1) *::selection { background: var(--sky); color: var(--ink); }
+.look-up { position: fixed; z-index: 6; width: max-content; max-width: calc(100vw - 16px); min-height: 44px; box-shadow: 0 4px 16px #1B1F5E40; }
 .word.open { background: var(--sky); box-shadow: 0 0 0 3px var(--sky); border-radius: 3px; }
 .slip { text-decoration: underline wavy var(--pen) 1.5px; text-underline-offset: 5px; text-decoration-skip-ink: none; }
 s { color: var(--pen); }
@@ -228,7 +231,7 @@ thead td { border: 0; }
 :is(.story, .headlines li) > .picture { grid-column: 2; grid-row: 1 / span 4; width: 200px; aspect-ratio: 3 / 2; border-radius: 16px; }
 .headlines .read > :not(.meta) { opacity: .65; }
 .headlines li > .picture { width: 96px; border-radius: 10px; }
-.article .picture { width: 100%; max-height: 420px; border-radius: 24px; }
+.article .picture { width: 100%; max-height: min(60vh, 560px); border-radius: 24px; }
 .story h3 { font-size: 21px; line-height: 1.35; }
 .story a, .headlines a { text-decoration: none; overflow-wrap: anywhere; }
 .story a:hover, .headlines a:hover { text-decoration: underline; }
@@ -240,10 +243,13 @@ thead td { border: 0; }
 summary { min-height: 44px; padding: 10px 0; font-weight: 600; cursor: pointer; }
 .headlines li { display: grid; gap: 4px; padding: 14px 0; border-bottom: 1px solid var(--line); }
 .seen { display: grid; gap: 4px; padding: 16px 20px; border-radius: var(--bubble-agent); background: var(--surface); text-decoration: none; }
-.page.article > * { max-width: 680px; }
-.article h1 { font: 400 clamp(30px, 4vw, 44px)/1.2 var(--font-entry); }
+/* The reader chooses --text. The column follows it, so that lines stay easy to follow. */
+.page.article > * { max-width: calc(var(--text) * 40); margin-inline: auto; }
+.article .tools { display: flex; align-items: center; justify-content: space-between; }
+.article .tools button { width: 48px; min-height: 44px; padding: 0; }
+.article h1 { font: 400 clamp(30px, 4vw, var(--text) * 2)/1.2 var(--font-entry); }
 .article .meta { margin-top: 14px; }
-.article .paragraph { font: 22px/1.6 var(--font-entry); overflow-wrap: anywhere; }
+.article .paragraph { font: var(--text)/1.6 var(--font-entry); overflow-wrap: anywhere; }
 .article .paragraph + .paragraph { margin-top: 20px; }
 
 /* People */

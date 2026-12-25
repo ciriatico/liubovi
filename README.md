@@ -21,12 +21,16 @@
 
 - **Chats.** Message agents with their own personalities and interests, one to one or in groups, by text or voice, or call one and talk live. They answer, write first, and talk among themselves as much as you let them.
 - **People.** You create each agent: personality, interests, goals, how they behave with you, when they write first and which model they run on. There are ready-made ones to start from.
-- **Dictionary.** Like Wiktionary, but straight to the point: meaning, pronunciation, examples, and the conjugation or declension already open. Click any word in a chat or in the news to see its entry beside it, explained in your language or in the word's own.
-- **News.** An editor agent reads the headlines of the sites you choose and picks some for you, based on what you like to read. The ones closest to your level come first. Show one site at a time, only what you have not read yet, or sort by difficulty. Open one and read it with the dictionary beside it.
+- **Dictionary.** Like Wiktionary, but straight to the point: meaning, pronunciation, examples, and the conjugation or declension already open. Click any word in a chat or in the news to see its entry beside it, or select several to look up an expression (*coup d'envoi*), explained in your language or in the word's own.
+- **News.** An editor agent reads the headlines of the sites you choose and picks some for you, based on what you like to read. The ones closest to your level take priority. Show one site at a time, only what you have not read yet, or sort by your interests or by difficulty. Open one and read it with the dictionary beside it, in the text size you like.
 - **To review.** Your messages corrected, with the reason, and the words you looked up. Corrections stay out of the conversation unless you ask for them right away. A teacher agent can also give you writing, translation and gap exercises.
 - **Accounts.** One per person, or one per language, each with its own people, chats and settings. Passwords are optional.
 
 The interface is available in English and Brazilian Portuguese.
+
+| News | Reading, with an expression looked up |
+| --- | --- |
+| ![The news picked by the editor, sorted by interest, with how hard each piece is to read](docs/news.png) | ![An article in French, with the expression coup d'envoi selected and its entry beside it](docs/reading.png) |
 
 | To review | Dictionary |
 | --- | --- |
@@ -109,6 +113,7 @@ To extend it:
 
 - **Language models never supply word forms.** Conjugations, declensions and pronunciation come from Wiktionary, as extracted by [kaikki.org](https://kaikki.org). The model only translates definitions into Portuguese. With definitions in the word's own language, they come from that language's Wiktionary and no model is involved. In a test, qwen3:8b got the conjugation of *iść* wrong, and a learner has no way to notice.
 - **The editor only reads headlines.** It is quick even with a small model. It chooses more than are shown, and the app then keeps the ones closest to the learner's level: at most 20 new pieces of news for each language.
+- **Interest is rated apart from the choice.** After choosing, the editor gives each headline on the screen a score from 0 to 10, from its title alone. Small models tell what you love from what you avoid, and are vaguer in between, so the score only sorts and is not shown.
 - **News is not stored.** Each refresh replaces what was there with what the sites have at that moment. What you have read is remembered only by its address, for a week, or longer if it is still on the screen.
 - **Reading difficulty is measured, not guessed by a model.** It combines how many of the words are among the most common ones with the length of the sentences. The three bands compare pieces of news with each other: they are not CEFR levels.
 - **Sites that refuse automated readers are respected.** The app says who it is and never poses as a browser. When a site blocks the page but publishes text in its feed, that excerpt is shown.

@@ -2,6 +2,7 @@ import { get, post } from "../api.js";
 import { avatar, h, toast } from "../dom.js";
 import { dayAndTime, LANGUAGES, languageName, t } from "../i18n.js";
 import { learned, recall, remember, store } from "../store.js";
+import { pickPhrases } from "../phrase.js";
 import { words } from "../words.js";
 import { options } from "./fields.js";
 import * as editor from "./editor.js";
@@ -48,13 +49,15 @@ function openList(language) {
     redraw();
   } });
 
-  /** What the filters let through, by difficulty if asked for. The ones not measured go last. */
+  /** What the filters let through, in the order asked for. The ones nobody could tell about go last. */
   function sift(items) {
     const some = items.filter((item) =>
       (!source.value || item.source === source.value) && (!state.value || (state.value === "read") === Boolean(item.read_at)));
     if (!order.value) return some;
     const levels = order.value === "easy" ? LEVELS : LEVELS.toReversed();
-    const place = (item) => (item.difficulty ? levels.indexOf(item.difficulty) : LEVELS.length);
+    const place = order.value === "interest"
+      ? (item) => -(item.interest ?? -1)
+      : (item) => (item.difficulty ? levels.indexOf(item.difficulty) : LEVELS.length);
     return some.toSorted((a, b) => place(a) - place(b));
   }
 
@@ -101,7 +104,7 @@ function openList(language) {
       const names = who.sources[language].map((s) => s.name);
       source.replaceChildren(...options([["", t("everySource")], ...names.map((name) => [name, name])], chosenSource.get(language) ?? ""));
       state.replaceChildren(...options([["", t("everyState")], ["unread", t("onlyUnread")], ["read", t("onlyRead")]], recall(STATE) ?? ""));
-      order.replaceChildren(...options([["", t("editorOrder", editorName)], ["easy", t("easyFirst")], ["hard", t("hardFirst")]], recall(ORDER) ?? ""));
+      order.replaceChildren(...options([["", t("usualOrder")], ...(who.likes || who.avoids ? [["interest", t("interestFirst")]] : []), ["easy", t("easyFirst")], ["hard", t("hardFirst")]], recall(ORDER) ?? ""));
       draw(news);
       if (refreshing.has(language)) refresh();
     } catch (error) {
@@ -151,16 +154,34 @@ function drawAbout(target, who, language) {
 
 // --- Reading ---
 
+const TEXT_SIZE = "news-text-size";
+const TEXT_SIZES = [16, 18, 20, 22, 25, 28, 32]; // In pixels.
+const USUAL_SIZE = 22;
+
 function openArticle(language, id) {
   const text = h("section.page.article", {}, h("p", {}, t("fetchingArticle")));
   const panel = wordPanel({ scroller: text, language, action: h("button.main", { onclick: () => panel.close() }, t("keepReading")) });
-  const clickable = (string) => words(string, language, (word, el) => panel.open(word, el, () => lookUp(word)));
+  const clickable = (string) => words(string, language, (word, el) => open(word, [el]));
+  const open = (word, els) => panel.open(word, els, () => lookUp(word));
+  pickPhrases(text, open);
   const lookUp = (word) => post(`/headlines/${id}/words`, { word }).catch((error) => {
     // A refresh may have taken this piece of news away in the meantime.
     if (error.status === 404) return get(`/dictionary/${language}?${new URLSearchParams({ word })}`);
     throw error;
   });
-  const back = () => h("a.back", { href: page(language) }, t("backToNews"));
+  const smaller = h("button.bare", { title: t("smallerText"), ariaLabel: t("smallerText"), onclick: () => resize(-1) }, "A−");
+  const larger = h("button.bare", { title: t("largerText"), ariaLabel: t("largerText"), onclick: () => resize(1) }, "A+");
+  const tools = h("div.tools", {}, h("a.back", { href: page(language) }, t("backToNews")), h("div.pair", {}, smaller, larger));
+  function resize(steps) {
+    const saved = TEXT_SIZES.indexOf(Number(recall(TEXT_SIZE)));
+    const now = saved < 0 ? TEXT_SIZES.indexOf(USUAL_SIZE) : saved;
+    const next = Math.min(Math.max(now + steps, 0), TEXT_SIZES.length - 1);
+    if (steps) remember(TEXT_SIZE, String(TEXT_SIZES[next]));
+    text.style.setProperty("--text", `${TEXT_SIZES[next]}px`);
+    smaller.disabled = next === 0;
+    larger.disabled = next === TEXT_SIZES.length - 1;
+  }
+  resize(0);
 
   async function load() {
     try {
@@ -168,7 +189,7 @@ function openArticle(language, id) {
       const shown = paragraphs.length ? paragraphs : [headline.summary].filter(Boolean);
       const original = h("a.button", { href: headline.url, target: "_blank", rel: "noreferrer" }, t("readOnSite", headline.source));
       text.replaceChildren(...[
-        back(),
+        tools,
         h("h1", { lang: language }, clickable(headline.title)),
         meta({ ...headline, read_at: null }),
         picture(headline),
@@ -177,7 +198,7 @@ function openArticle(language, id) {
         h("div.row", {}, original),
       ].filter(Boolean));
     } catch (error) {
-      text.replaceChildren(back(), h("p.error", {}, error.message));
+      text.replaceChildren(tools, h("p.error", {}, error.message));
     }
   }
   load();

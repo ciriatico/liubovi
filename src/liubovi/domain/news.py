@@ -12,6 +12,7 @@ from liubovi.domain.profile import ModelRef
 from liubovi.domain.reading import Difficulty
 
 MAX_SOURCES = 12
+MAX_INTEREST = 10
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,8 @@ class Headline:
     published_at: datetime
     # Why the editor picked it. None when it was not picked.
     reason: str | None = None
+    # How much it should interest the reader, up to MAX_INTEREST. None if nobody could tell.
+    interest: int | None = None
     read_at: datetime | None = None
     # None until its text has been read, or when it is too short to tell.
     difficulty: Difficulty | None = None

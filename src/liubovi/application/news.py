@@ -21,7 +21,7 @@ from liubovi.application.ports import (
 )
 from liubovi.domain.errors import LiuboviError
 from liubovi.domain.language import Language
-from liubovi.domain.news import Editor, Headline, Source, share_out
+from liubovi.domain.news import MAX_INTEREST, Editor, Headline, Source, share_out
 from liubovi.domain.reading import difficulty, distance
 
 log = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ class NewsService:
             urls = list(dict.fromkeys([*chosen, *others]))[:MAX_MEASURED]
             await self._measure(new, urls)
             shown = await self._select(new, urls, chosen, language)
+            if not problem:  # A model that has just failed is not worth another wait.
+                shown = await self._rate(editor, language, shown)
             read.sort(key=lambda s: s.headline.published_at, reverse=True)
             await self._headlines.replace(language, shown + read[:MAX_READ_SHOWN])
             await self._headlines.forget_read(before=self._clock.now() - READ_REMEMBERED)
@@ -179,6 +181,22 @@ class NewsService:
             if 1 <= number <= len(candidates) and len(chosen) < MAX_CHOSEN:
                 chosen.setdefault(candidates[number - 1].url, reason)
         return chosen
+
+    async def _rate(self, editor: Editor, language: Language, stories: list[Story]) -> list[Story]:
+        """How much each one should interest the reader, for whoever wants them in that order."""
+        if not stories or not (editor.likes or editor.avoids):
+            return [_with_interest(s, None) for s in stories]
+        try:
+            data, _ = await self._models.write_json(
+                prompts.rate_headlines(editor, language, [s.headline for s in stories]),
+                schemas.RATINGS,
+                ref=editor.model,
+            )
+            ratings = dict(schemas.parse_ratings(data))
+        except LiuboviError as error:
+            log.warning("The headlines could not be rated: %s", error)
+            ratings = {}
+        return [_with_interest(s, ratings.get(number)) for number, s in enumerate(stories, 1)]
 
     async def _measure(self, stories: dict[str, Story], urls: Sequence[str]) -> None:
         """Finds out how hard they are. One page at a time from each site."""
@@ -252,6 +270,12 @@ class NewsService:
         ranks = await self._vocabulary.ranks(headline.language)
         found = difficulty(paragraphs, headline.language, ranks)
         return replace(story, headline=replace(headline, difficulty=found))
+
+
+def _with_interest(story: Story, interest: int | None) -> Story:
+    if interest is not None:
+        interest = min(max(interest, 0), MAX_INTEREST)
+    return replace(story, headline=replace(story.headline, interest=interest))
 
 
 def _story(found: FoundHeadline, source: Source, language: Language) -> Story:

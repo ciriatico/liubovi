@@ -1,6 +1,7 @@
 """Real extracts (tests/fixtures, from Wiktionary, CC BY-SA) turned into entries."""
 
 from liubovi.domain.language import Language
+from liubovi.domain.lexicon import normalize_query
 from liubovi.infrastructure.wiktionary.kaikki import _sense
 from tests.fakes import wiktionary
 
@@ -127,3 +128,28 @@ def test_notes_for_the_editors_of_wiktionary_are_left_out():
 async def test_a_form_without_a_page_leads_to_its_base_word():
     entry = await wiktionary().find("idącymi", Language.POLISH, Language.ENGLISH)
     assert (entry.query, entry.headword) == ("idącymi", "iść")
+
+
+async def test_expressions_in_either_edition():
+    # The French edition spells it with another apostrophe.
+    for find in (
+        wiktionary().find("coup d'envoi", Language.FRENCH, Language.ENGLISH),
+        wiktionary().find_native("coup d'envoi", Language.FRENCH),
+    ):
+        entry = await find
+        assert entry.headword == "coup d'envoi"
+        assert entry.parts_of_speech[0].senses
+
+
+async def test_an_inflected_expression_leads_to_its_base():
+    entry = await wiktionary().find("coups d'envoi", Language.FRENCH, Language.ENGLISH)
+    assert entry.headword == "coup d'envoi"
+
+
+async def test_an_article_stuck_to_the_word_is_left_out():
+    entry = await wiktionary().find("l'andare", Language.ITALIAN, Language.ENGLISH)
+    assert entry.headword == "andare"
+
+
+def test_both_apostrophes_are_the_same_query():
+    assert normalize_query("Coup  d’envoi") == "coup d'envoi"
